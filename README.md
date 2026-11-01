@@ -1,0 +1,106 @@
+# seamless-point-ui
+
+Minimal LVGL v9.4 base app for the Seamless Point round display:
+
+- Raspberry Pi 4, GC9A01 240x240 round panel via `gc9a01.dtbo` (Linux framebuffer)
+- Optional touch input via evdev (e.g. CST816X)
+
+The UI is a black screen with an animated ring, a centered "Seamless Point" title,
+a percent value and a tap counter. Tapping toggles the ring color. Nothing is drawn
+in the corners.
+
+## Layout
+
+- `src/main.c`: platform code (LVGL init, tick, fbdev/evdev or SDL, main loop, signals)
+- `src/ui.c`, `src/ui.h`: UI only, no platform code
+- `lv_conf.h`: LVGL config for the standalone build (`LV_COLOR_DEPTH 16`, fbdev + evdev)
+
+## Build modes
+
+### Standalone (default)
+
+LVGL v9.4.0 is fetched with CMake FetchContent and built statically with the
+project's `lv_conf.h`:
+
+```sh
+cmake -B build
+cmake --build build -j
+```
+
+Offline build with a local LVGL v9.4.0 checkout:
+
+```sh
+cmake -B build -DFETCHCONTENT_SOURCE_DIR_LVGL=/path/to/lvgl
+```
+
+For the target, use a cross toolchain file or the Yocto SDK environment
+(`. environment-setup-*` then the same commands).
+
+### Host simulator (SDL2)
+
+Needs SDL2 development files (`pkg-config sdl2`). Opens a 240x240 window, mouse acts as touch:
+
+```sh
+cmake -B build-sdl -DSP_UI_SDL=ON
+cmake --build build-sdl -j
+./build-sdl/seamless-point-ui
+```
+
+Headless smoke test (exit status 0 means a clean shutdown):
+`SDL_VIDEODRIVER=dummy timeout --preserve-status -s INT 2 ./build-sdl/seamless-point-ui`.
+`SP_UI_SDL` can't be combined with `SP_UI_SYSTEM_LVGL`.
+
+### System LVGL (Yocto)
+
+Links against the installed lvgl via pkg-config (`lvgl.pc`). The installed
+`lv_conf.h` from the lvgl package is used; the project's `lv_conf.h` is ignored.
+
+```sh
+cmake -B build -DSP_UI_SYSTEM_LVGL=ON
+cmake --build build -j
+```
+
+## Run
+
+```sh
+./build/seamless-point-ui
+```
+
+Environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SP_UI_FBDEV` | `/dev/fb0` | Framebuffer device. Use `/dev/fb1` if another driver owns fb0. |
+| `SP_UI_EVDEV` | autodetect | Touch device. Autodetect picks the first `/dev/input/eventN` with absolute X and `INPUT_PROP_DIRECT`, falls back to `/dev/input/event0` (logged as a fallback, may not be a touchscreen), else runs without input. |
+
+The app prints the detected framebuffer geometry and touch device at startup. It exits
+with status 1 if the framebuffer can't be opened. SIGINT/SIGTERM exit cleanly.
+
+If touch axes are swapped or inverted on hardware, use `lv_evdev_set_swap_axes()` /
+`lv_evdev_set_calibration()` in `input_init()`.
+
+## Yocto recipe notes
+
+No recipe is provided yet. A recipe would need:
+
+```
+DEPENDS = "lvgl"
+inherit cmake pkgconfig
+EXTRA_OECMAKE = "-DSP_UI_SYSTEM_LVGL=ON"
+```
+
+The meta-oe `lvgl_9.4.0.bb` defaults to `PACKAGECONFIG ??= "drm"`, which has no fbdev.
+Without fbdev, the build stops with `#error "lvgl built without LV_USE_LINUX_FBDEV or LV_USE_SDL"`.
+
+meta-seamless-point's `recipes-graphics/lvgl/lvgl_%.bbappend` takes care of this. It sets
+`PACKAGECONFIG = "fbdev"` (fbdev + evdev) and adds `seamless-point.cfg`
+(`CONFIG_LV_COLOR_DEPTH_16=y`, `CONFIG_LV_FONT_MONTSERRAT_24=y`, printf logging).
+
+Without that bbappend, enable fbdev yourself:
+
+```
+PACKAGECONFIG:append:pn-lvgl = " fbdev"
+```
+
+The title then falls back to Montserrat 14, because stock Kconfig only enables 14. Color
+depth doesn't matter: the fbdev driver picks RGB565 from the framebuffer's bpp.

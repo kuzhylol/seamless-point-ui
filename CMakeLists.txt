@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.14)
+project(seamless-point-ui C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_EXTENSIONS ON)
+
+include(GNUInstallDirs)
+
+option(SP_UI_SYSTEM_LVGL "Use system lvgl via pkg-config (Yocto)" OFF)
+option(SP_UI_SDL "Build SDL2 simulator" OFF)
+
+if(SP_UI_SYSTEM_LVGL AND SP_UI_SDL)
+    message(FATAL_ERROR "SP_UI_SDL is only supported with the fetched LVGL (SP_UI_SYSTEM_LVGL=OFF)")
+endif()
+
+if(SP_UI_SYSTEM_LVGL)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LVGL REQUIRED IMPORTED_TARGET lvgl)
+    set(LVGL_TARGET PkgConfig::LVGL)
+else()
+    # lvgl uses CMP0077 OLD, so options must be forced into the cache
+    set(LV_BUILD_CONF_PATH ${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h CACHE PATH "" FORCE)
+    set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+    set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+    include(FetchContent)
+    FetchContent_Declare(lvgl
+        GIT_REPOSITORY https://github.com/lvgl/lvgl.git
+        GIT_TAG v9.4.0
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(lvgl)
+    set(LVGL_TARGET lvgl)
+
+    if(SP_UI_SDL)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+        target_compile_definitions(lvgl PUBLIC SP_UI_SDL=1)
+        target_link_libraries(lvgl PUBLIC PkgConfig::SDL2)
+    endif()
+endif()
+
+add_executable(seamless-point-ui src/main.c src/ui.c)
+target_compile_options(seamless-point-ui PRIVATE -Wall -Wextra)
+target_link_libraries(seamless-point-ui PRIVATE ${LVGL_TARGET} m)
+
+install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

@@ -35,6 +35,8 @@ enum view {
 };
 
 static lv_obj_t *home_scr;
+// Screen to return to on close: the idle screen or the pager
+static lv_obj_t *back_scr;
 static lv_obj_t *scr;
 static lv_timer_t *timer;
 static enum view view;
@@ -352,9 +354,11 @@ static void scan_create_view(void)
 static void on_done(lv_timer_t *t)
 {
     (void)t;
-    // Back to the pager, the new device gets its own screen there
-    if (view == VIEW_PAIR)
+    // To the pager, the new device gets its own screen there
+    if (view == VIEW_PAIR) {
+        back_scr = home_scr;
         bt_ui_close();
+    }
 }
 
 static void on_retry(lv_event_t *e)
@@ -564,6 +568,7 @@ void bt_ui_init(lv_obj_t *home)
 
 void bt_ui_open(void)
 {
+    back_scr = lv_screen_active();
     show(VIEW_LIST);
     lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, 200, 0, false);
 }
@@ -571,7 +576,7 @@ void bt_ui_open(void)
 void bt_ui_close(void)
 {
     stop_scan();
-    lv_screen_load_anim(home_scr, LV_SCR_LOAD_ANIM_FADE_IN, 200, 0, false);
+    lv_screen_load_anim(back_scr ? back_scr : home_scr, LV_SCR_LOAD_ANIM_FADE_IN, 200, 0, false);
 }
 
 bool bt_ui_active(void)

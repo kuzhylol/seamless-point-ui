@@ -5,6 +5,7 @@
 #include "airplay.h"
 #include "bt_ui.h"
 #include "gesture.h"
+#include "home.h"
 #include "volume.h"
 
 #if LV_FONT_MONTSERRAT_24
@@ -31,6 +32,8 @@
 // A device change must persist this many polls, so a switch doesn't flicker its screen
 #define SP_DEBOUNCE 3
 #define SP_GESTURE_MS 50
+// Back to the idle screen after this long without touch
+#define SP_IDLE_MS 30000
 
 struct tile {
     struct airplay_dev dev;
@@ -40,6 +43,7 @@ struct tile {
     lv_obj_t *lbl;
 };
 
+static lv_obj_t *pager;
 static lv_obj_t *tv;
 static lv_obj_t *dots[AIRPLAY_DEV_MAX];
 static struct tile tiles[AIRPLAY_DEV_MAX];
@@ -259,6 +263,8 @@ static void poll_cb(lv_timer_t *timer)
     int n = airplay_devices(devs, AIRPLAY_DEV_MAX);
 
     (void)timer;
+    if (lv_screen_active() == pager && lv_display_get_inactive_time(NULL) > SP_IDLE_MS)
+        home_show();
     if (devices_changed(devs, n) && !airplay_busy()) {
         if (++pending >= SP_DEBOUNCE) {
             pending = 0;
@@ -314,6 +320,9 @@ void ui_create(lv_obj_t *scr)
     poll_timer = lv_timer_create(poll_cb, SP_POLL_MS, NULL);
     bt_ui_init(scr);
     gesture_timer = lv_timer_create(gesture_cb, SP_GESTURE_MS, NULL);
+    pager = scr;
+    // Start on the idle screen, its button leads here
+    home_init(scr);
 }
 
 void ui_destroy(void)

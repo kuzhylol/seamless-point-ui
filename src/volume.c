@@ -96,24 +96,53 @@ static bool ends_with(const char *s, const char *tail)
     return n >= t && !strcmp(s + n - t, tail);
 }
 
+// Why a Bluetooth volume can't be opened, logged once per device and reason
+static void ctl_why(const char *name, const char *why, int err)
+{
+    static char last[AIRPLAY_DEV_MAX][96];
+    char msg[96];
+    int slot = 0;
+
+    snprintf(msg, sizeof(msg), "%s: %s (%d)", name, why, err);
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+        if (!strcmp(last[i], msg))
+            return;
+        if (!last[i][0] || !strncmp(last[i], name, strlen(name))) {
+            slot = i;
+            break;
+        }
+    }
+    snprintf(last[slot], sizeof(last[slot]), "%s", msg);
+    fprintf(stderr, "seamless-point-ui: no volume for %s\n", msg);
+}
+
 // Volume and switch of the A2DP stream, else of any playback stream
 static int ctl_open(struct mixer *x, const char *name)
 {
     snd_ctl_elem_list_t *list = NULL;
     snd_ctl_elem_info_t *info = NULL;
-    int pick = -1, ret = -1;
+    int pick = -1, ret = -1, err;
     unsigned n;
 
-    if (snd_ctl_open(&x->ctl, name, SND_CTL_NONBLOCK) < 0) {
+    if ((err = snd_ctl_open(&x->ctl, name, SND_CTL_NONBLOCK)) < 0) {
         x->ctl = NULL;
+        ctl_why(name, "open", err);
         return -1;
     }
     if (snd_ctl_elem_list_malloc(&list) < 0 || snd_ctl_elem_info_malloc(&info) < 0 ||
-        snd_ctl_elem_list(x->ctl, list) < 0)
+        (err = snd_ctl_elem_list(x->ctl, list)) < 0) {
+        ctl_why(name, "list", err);
         goto out;
+    }
     n = snd_ctl_elem_list_get_count(list);
-    if (!n || snd_ctl_elem_list_alloc_space(list, n) < 0 || snd_ctl_elem_list(x->ctl, list) < 0)
+    if (!n) {
+        ctl_why(name, "no controls yet", 0);
         goto out;
+    }
+    if (snd_ctl_elem_list_alloc_space(list, n) < 0 || (err = snd_ctl_elem_list(x->ctl, list)) < 0) {
+        ctl_why(name, "list space", err);
+        goto out;
+    }
     n = snd_ctl_elem_list_get_used(list);
     for (unsigned i = 0; i < n; i++) {
         const char *e = snd_ctl_elem_list_get_name(list, i);
@@ -121,13 +150,27 @@ static int ctl_open(struct mixer *x, const char *name)
         if (!strcmp(e, "A2DP Playback Volume") || (pick < 0 && ends_with(e, " Playback Volume")))
             pick = (int)i;
     }
-    if (pick < 0 || snd_ctl_elem_id_malloc(&x->vol) < 0)
+    if (pick < 0) {
+        char names[80] = "";
+
+        for (unsigned i = 0; i < n; i++)
+            snprintf(names + strlen(names), sizeof(names) - strlen(names), "%s'%s'", i ? "," : "",
+                     snd_ctl_elem_list_get_name(list, i));
+        ctl_why(name, names, (int)n);
+        goto out;
+    }
+    if (snd_ctl_elem_id_malloc(&x->vol) < 0)
         goto out;
     snd_ctl_elem_list_get_id(list, (unsigned)pick, x->vol);
     snd_ctl_elem_info_set_id(info, x->vol);
-    if (snd_ctl_elem_info(x->ctl, info) < 0 || snd_ctl_elem_info_get_type(info) != SND_CTL_ELEM_TYPE_INTEGER ||
-        snd_ctl_elem_info_is_inactive(info))
+    if ((err = snd_ctl_elem_info(x->ctl, info)) < 0) {
+        ctl_why(name, "info", err);
         goto out;
+    }
+    if (snd_ctl_elem_info_get_type(info) != SND_CTL_ELEM_TYPE_INTEGER || snd_ctl_elem_info_is_inactive(info)) {
+        ctl_why(name, snd_ctl_elem_info_is_inactive(info) ? "inactive" : "not an integer", 0);
+        goto out;
+    }
     x->min = snd_ctl_elem_info_get_min(info);
     x->max = snd_ctl_elem_info_get_max(info);
     x->channels = snd_ctl_elem_info_get_count(info);
@@ -144,6 +187,8 @@ static int ctl_open(struct mixer *x, const char *name)
     // Volume changes from the speaker arrive as events, read them before each get
     snd_ctl_subscribe_events(x->ctl, 1);
     ret = x->max > x->min && x->channels ? 0 : -1;
+    if (ret < 0)
+        ctl_why(name, "empty range", (int)x->max);
 out:
     if (list)
         snd_ctl_elem_list_free_space(list);
@@ -163,14 +208,18 @@ static int ctl_get(struct mixer *x, long *v)
     while ((r = snd_ctl_read(x->ctl, ev)) > 0)
         ;
     snd_ctl_event_free(ev);
-    if (r < 0 && r != -EAGAIN)
+    if (r < 0 && r != -EAGAIN) {
+        fprintf(stderr, "seamless-point-ui: volume events failed (%d)\n", r);
         return -1;
+    }
     if (snd_ctl_elem_value_malloc(&val) < 0)
         return -1;
     snd_ctl_elem_value_set_id(val, x->vol);
     r = snd_ctl_elem_read(x->ctl, val);
     *v = snd_ctl_elem_value_get_integer(val, 0);
     snd_ctl_elem_value_free(val);
+    if (r < 0)
+        fprintf(stderr, "seamless-point-ui: volume read failed (%d)\n", r);
     return r < 0 ? -1 : 0;
 }
 

@@ -6,7 +6,8 @@
 # Output: build-sdk/seamless-point-ui
 set -eu
 IMAGE="seamless-point-sdk"
-UI_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Physical path: CMake's cache breaks when the same tree is reached through a symlink
+UI_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 if [ "${REBUILD:-0}" = "1" ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     SDK_INSTALLER="${SDK_INSTALLER:-$(ls -t "$UI_DIR"/../build/tmp/deploy/sdk/*-toolchain-*.sh 2>/dev/null | head -n 1)}"
     [ -f "$SDK_INSTALLER" ] || { echo "SDK installer not found, set SDK_INSTALLER" >&2; exit 1; }

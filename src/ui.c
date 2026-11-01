@@ -1,11 +1,13 @@
 #include "ui.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "airplay.h"
 #include "bt_ui.h"
 #include "gesture.h"
 #include "home.h"
+#include "meta.h"
 #include "volume.h"
 
 #if LV_FONT_MONTSERRAT_24
@@ -32,8 +34,14 @@
 // A device change must persist this many polls, so a switch doesn't flicker its screen
 #define SP_DEBOUNCE 3
 #define SP_GESTURE_MS 50
-// Back to the idle screen after this long without touch
-#define SP_IDLE_MS 30000
+// Back to the idle screen from any screen after this long without touch
+#define SP_IDLE_MS 15000
+#define SP_COLOR_CONN 0x4caf50
+// A client counts once connected this many polls in a row: Apple devices open short
+// status connections to every AirPlay receiver they see
+#define SP_CLIENT_POLLS 4
+// One hold, two reports: LVGL's long press and the controller's gesture key
+#define SP_HOLD_DEBOUNCE_MS 2000
 
 struct tile {
     struct airplay_dev dev;
@@ -41,6 +49,7 @@ struct tile {
     lv_obj_t *vol_lbl;
     lv_obj_t *btn;
     lv_obj_t *lbl;
+    lv_obj_t *conn;
 };
 
 static lv_obj_t *pager;
@@ -51,6 +60,24 @@ static int ntiles;
 static int pending;
 static lv_timer_t *poll_timer;
 static lv_timer_t *gesture_timer;
+static uint32_t last_hold;
+static bool held;
+// AirPlay clients per device at the last poll, to see new connections
+static struct {
+    char id[sizeof(tiles[0].dev.id)];
+    int clients;
+    int streak;
+} seen[AIRPLAY_DEV_MAX];
+static int nseen;
+// Device a new client connected to, shown once its tile exists
+static char focus_id[sizeof(tiles[0].dev.id)];
+// Device that got the latest new client
+static char recent_id[sizeof(tiles[0].dev.id)];
+// When a new client brought its device up, the timeout counts from then too
+static uint32_t focus_at;
+static bool focused;
+// The timeout fired and nothing was touched since
+static bool timed_out;
 
 static lv_obj_t *label_create(lv_obj_t *parent, const char *text, lv_color_t color,
                               const lv_font_t *font, int32_t y)
@@ -104,6 +131,12 @@ static void tile_refresh(struct tile *t)
     lv_obj_set_style_arc_color(t->vol, lv_palette_main(p), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(t->vol, lv_palette_main(p), LV_PART_KNOB);
     lv_obj_set_style_bg_color(t->btn, lv_palette_darken(p, 2), 0);
+    // Someone streams to this device over AirPlay
+    lv_obj_set_flag(t->conn, LV_OBJ_FLAG_HIDDEN, t->dev.clients <= 0);
+    if (t->dev.clients > 1)
+        lv_label_set_text_fmt(t->conn, LV_SYMBOL_AUDIO " %d connected", t->dev.clients);
+    else if (t->dev.clients == 1)
+        lv_label_set_text(t->conn, LV_SYMBOL_AUDIO " Connected");
     if (busy && !strcmp(busy, t->dev.id))
         lv_label_set_text(t->lbl, "Switching...");
     else
@@ -162,8 +195,7 @@ static void on_switch(lv_event_t *e)
 static void on_long_press(lv_event_t *e)
 {
     (void)e;
-    if (!bt_ui_active())
-        bt_ui_open();
+    ui_long_hold();
 }
 
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
@@ -177,6 +209,8 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     lv_obj_t *name = label_create(tile, t->dev.name, lv_color_white(), SP_FONT_BIG, -20);
     lv_obj_set_width(name, SP_NAME_W);
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    // Between the name and the AirPlay button
+    t->conn = label_create(tile, "", lv_color_hex(SP_COLOR_CONN), LV_FONT_DEFAULT, 4);
 
     t->btn = lv_button_create(tile);
     lv_obj_set_size(t->btn, SP_BTN_W, SP_BTN_H);
@@ -198,7 +232,7 @@ static void empty_tile_create(lv_obj_t *tile)
     ring_create(tile, lv_color_hex(SP_COLOR_TRACK));
     label_create(tile, "Seamless Point", lv_color_white(), SP_FONT_BIG, -12);
     label_create(tile, "No devices", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 20);
-    label_create(tile, "Hold to add Bluetooth", lv_color_hex(0x5a6470), LV_FONT_DEFAULT, 48);
+    label_create(tile, "Hold to go back", lv_color_hex(0x5a6470), LV_FONT_DEFAULT, 48);
 }
 
 static int active_index(void)
@@ -230,12 +264,15 @@ static void on_tile_changed(lv_event_t *e)
     dots_update();
 }
 
-// The idle screen sits left of the first tile, a swipe towards it goes back
+// A swipe off either end of the pager goes to idle, LVGL only reports it when nothing scrolled
 static void on_gesture(lv_event_t *e)
 {
+    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+    int last = ntiles > 1 ? ntiles - 1 : 0;
+
     (void)e;
-    if (active_index() == 0 && lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT)
-        home_back();
+    if ((dir == LV_DIR_RIGHT && active_index() == 0) || (dir == LV_DIR_LEFT && active_index() == last))
+        home_back(dir);
 }
 
 static void tiles_build(const struct airplay_dev *devs, int n)
@@ -276,14 +313,107 @@ static bool devices_changed(const struct airplay_dev *devs, int n)
     return false;
 }
 
+static int tile_of(const char *id)
+{
+    for (int i = 0; i < ntiles; i++)
+        if (!strcmp(tiles[i].dev.id, id))
+            return i;
+    return -1;
+}
+
+// The pager on one device, the timeout counts from now
+static void pager_show(int i)
+{
+    if (active_index() != i) {
+        lv_tileview_set_tile_by_index(tv, (uint32_t)i, 0, LV_ANIM_OFF);
+        dots_update();
+    }
+    if (lv_screen_active() != pager)
+        lv_screen_load_anim(pager, LV_SCR_LOAD_ANIM_FADE_IN, 250, 0, false);
+}
+
+// Device ids share one size, always NUL terminated
+static void id_copy(char *dst, const char *src)
+{
+    memcpy(dst, src, sizeof(tiles[0].dev.id));
+    dst[sizeof(tiles[0].dev.id) - 1] = '\0';
+}
+
+// Debounce the client counts in place and remember which device just got a new client
+static void clients_track(struct airplay_dev *devs, int n)
+{
+    int streak[AIRPLAY_DEV_MAX] = { 0 };
+
+    for (int j = 0; j < n; j++) {
+        int prev = 0, prev_streak = 0;
+
+        for (int k = 0; k < nseen; k++)
+            if (!strcmp(seen[k].id, devs[j].id)) {
+                prev = seen[k].clients;
+                prev_streak = seen[k].streak;
+            }
+        streak[j] = devs[j].clients > 0 ? prev_streak + 1 : 0;
+        // Short status connections never count
+        if (streak[j] < SP_CLIENT_POLLS)
+            devs[j].clients = 0;
+        if (devs[j].clients > prev) {
+            id_copy(focus_id, devs[j].id);
+            id_copy(recent_id, devs[j].id);
+            fprintf(stderr, "seamless-point-ui: new AirPlay client on %s\n", devs[j].id);
+        }
+    }
+    nseen = 0;
+    for (int j = 0; j < n; j++) {
+        id_copy(seen[nseen].id, devs[j].id);
+        seen[nseen].streak = streak[j];
+        seen[nseen++].clients = devs[j].clients;
+    }
+}
+
+// The device in use: the latest connected client, any client, the one that played last,
+// else the page already shown. -1 only when there are no devices.
+static int active_tile(void)
+{
+    int i = recent_id[0] ? tile_of(recent_id) : -1;
+
+    if (!ntiles)
+        return -1;
+    if (i >= 0 && tiles[i].dev.clients > 0)
+        return i;
+    for (i = 0; i < ntiles; i++)
+        if (tiles[i].dev.clients > 0)
+            return i;
+    // Senders often drop the connection soon after they stop
+    if ((i = tile_of(meta_last_device())) >= 0)
+        return i;
+    if (recent_id[0] && (i = tile_of(recent_id)) >= 0)
+        return i;
+    return active_index();
+}
+
+// After the timeout: the active device's screen, with now playing on top of it.
+// The idle screen only without devices.
+static void timeout_show(void)
+{
+    int a = active_tile();
+
+    if (a < 0) {
+        home_show();
+        return;
+    }
+    if (lv_screen_active() != pager || active_index() != a)
+        pager_show(a);
+    if (home_has_cover() && !home_cover_visible())
+        home_cover_show(true);
+}
+
 static void poll_cb(lv_timer_t *timer)
 {
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
     int n = airplay_devices(devs, AIRPLAY_DEV_MAX);
 
     (void)timer;
-    if (lv_screen_active() == pager && lv_display_get_inactive_time(NULL) > SP_IDLE_MS)
-        home_show();
+    clients_track(devs, n);
     if (devices_changed(devs, n) && !airplay_busy()) {
         if (++pending >= SP_DEBOUNCE) {
             pending = 0;
@@ -292,6 +422,41 @@ static void poll_cb(lv_timer_t *timer)
     } else {
         pending = 0;
     }
+    for (int i = 0; i < ntiles; i++)
+        for (int j = 0; j < n; j++)
+            if (!strcmp(tiles[i].dev.id, devs[j].id))
+                tiles[i].dev.clients = devs[j].clients;
+    // A new client brings its device to the front, except over the Bluetooth screens
+    if (focus_id[0] && bt_ui_active()) {
+        focus_id[0] = '\0';
+    } else if (focus_id[0] && tile_of(focus_id) >= 0) {
+        // The device itself, the cover comes back on the timeout
+        home_cover_show(false);
+        pager_show(tile_of(focus_id));
+        focus_at = lv_tick_get();
+        focused = true;
+        focus_id[0] = '\0';
+    } else if (focus_id[0] && !devices_changed(devs, n)) {
+        // The device left before its tile was built
+        focus_id[0] = '\0';
+    }
+    // Not lv_display_trigger_activity(): that would also hold the screen off for touch
+    if (focused && lv_tick_elaps(focus_at) > SP_IDLE_MS)
+        focused = false;
+    if (lv_display_get_inactive_time(NULL) > SP_IDLE_MS && !focused) {
+        // A running scan, pairing or connect is waited on without touching: not idle
+        if (bt_ui_active() && bt_ui_working()) {
+            lv_display_trigger_activity(NULL);
+        } else {
+            if (!timed_out)
+                fprintf(stderr, "seamless-point-ui: idle timeout, cover %d, device %d\n", home_has_cover(),
+                        active_tile());
+            timed_out = true;
+            timeout_show();
+        }
+    } else {
+        timed_out = false;
+    }
     // Also picks up AirPlay switches from the CLI and volume changes from clients
     for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);
@@ -299,16 +464,32 @@ static void poll_cb(lv_timer_t *timer)
     }
 }
 
-// CST816S long press opens the Bluetooth screens, and closes them again
+void ui_long_hold(void)
+{
+    if (held && lv_tick_elaps(last_hold) < SP_HOLD_DEBOUNCE_MS)
+        return;
+    held = true;
+    last_hold = lv_tick_get();
+    if (home_cover_visible()) {
+        // The cover sits on a device screen: same as holding there
+        home_show();
+    } else if (bt_ui_active()) {
+        // Not while "Hold to forget" is pressed
+        if (!bt_ui_holding())
+            bt_ui_close();
+    } else if (home_active()) {
+        bt_ui_open();
+    } else {
+        home_show();
+    }
+}
+
+// The CST816S long press gesture key does the same as LVGL's long press
 static void gesture_cb(lv_timer_t *timer)
 {
     (void)timer;
-    if (!gesture_long_press())
-        return;
-    if (!bt_ui_active())
-        bt_ui_open();
-    else if (!bt_ui_holding())
-        bt_ui_close();
+    if (gesture_long_press())
+        ui_long_hold();
 }
 
 void ui_create(lv_obj_t *scr)
@@ -337,6 +518,12 @@ void ui_create(lv_obj_t *scr)
     }
 
     tiles_build(devs, airplay_devices(devs, AIRPLAY_DEV_MAX));
+    // Clients already connected at start are not new: seed them as settled
+    for (nseen = 0; nseen < ntiles; nseen++) {
+        id_copy(seen[nseen].id, devs[nseen].id);
+        seen[nseen].clients = devs[nseen].clients;
+        seen[nseen].streak = devs[nseen].clients > 0 ? SP_CLIENT_POLLS : 0;
+    }
     poll_timer = lv_timer_create(poll_cb, SP_POLL_MS, NULL);
     bt_ui_init(scr);
     gesture_timer = lv_timer_create(gesture_cb, SP_GESTURE_MS, NULL);

@@ -41,7 +41,7 @@ else()
     endif()
 endif()
 
-add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c src/bt.c src/bt_ui.c src/gesture.c src/home.c src/net.c src/meta.c src/cover.c src/touch.c src/touch_q.c src/dacp.c src/font.c)
+add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c src/bt.c src/bt_ui.c src/gesture.c src/home.c src/net.c src/meta.c src/cover.c src/dacp.c src/touch.c src/touch_q.c src/font.c)
 target_compile_options(seamless-point-ui PRIVATE -Wall -Wextra)
 # DACP remote control requests run on a short-lived thread
 find_package(Threads REQUIRED)

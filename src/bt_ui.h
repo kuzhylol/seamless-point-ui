@@ -13,5 +13,7 @@ bool bt_ui_active(void);
 
 // True while "Hold to forget" is pressed, a long press must not close the screens then
 bool bt_ui_holding(void);
+// True while a scan, pairing or connect runs, the idle timeout waits for it
+bool bt_ui_working(void);
 
 #endif /* SP_BT_UI_H */

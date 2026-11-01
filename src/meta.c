@@ -2,7 +2,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,18 +9,41 @@
 #include <time.h>
 #include <unistd.h>
 
+#if SP_UI_PLIST
+#include <plist/plist.h>
+#endif
+
+#include "dacp.h"
+
 #define META_DIR "/tmp/sp-meta"
 // Largest item kept in the buffer (base64 text), covers are far smaller
 #define META_MAX_ITEM (8 * 1024 * 1024)
 #define META_READ_CHUNK 65536
+// prgr carries RTP timestamps at this rate
+#define META_RTP_RATE 44100.0
+// After pend the cover stays until aend (shairport's active_state_timeout, 10 s by default)
+// or this long, so a stop between two tracks never shows the idle screen
+#define META_STOP_GRACE_MS 15000
 
 #define FOURCC(a, b, c, d) \
     ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 #define SSNC FOURCC('s', 's', 'n', 'c')
+#define CORE FOURCC('c', 'o', 'r', 'e')
 #define PBEG FOURCC('p', 'b', 'e', 'g')
 #define PRSM FOURCC('p', 'r', 's', 'm')
+#define PRES FOURCC('p', 'r', 'e', 's')
+#define PAUS FOURCC('p', 'a', 'u', 's')
 #define PEND FOURCC('p', 'e', 'n', 'd')
+#define AEND FOURCC('a', 'e', 'n', 'd')
 #define PICT FOURCC('P', 'I', 'C', 'T')
+#define PRGR FOURCC('p', 'r', 'g', 'r')
+#define COPL FOURCC('c', 'o', 'p', 'l')
+#define CLIP FOURCC('c', 'l', 'i', 'p')
+#define ACRE FOURCC('a', 'c', 'r', 'e')
+#define DAPO FOURCC('d', 'a', 'p', 'o')
+#define MINM FOURCC('m', 'i', 'n', 'm')
+#define ASAR FOURCC('a', 's', 'a', 'r')
+#define ASTM FOURCC('a', 's', 't', 'm')
 
 struct pipe {
     char id[sizeof(((struct airplay_dev *)0)->id)];
@@ -34,15 +56,28 @@ struct pipe {
     size_t cap;
     bool playing;
     unsigned long started;
+    // Stopped by pend, still shown until a complete stop
+    bool lingering;
+    unsigned long stopped_at;
     uint8_t *cover;
     size_t cover_len;
     unsigned cover_serial;
+    struct meta_now now;
+    // Pause from RTSP (paus/pres) and the rate from the now playing info, both stop the clock
+    bool rtsp_paused;
+    bool rate_known;
+    double rate;
+    // DACP remote control of the source
+    char clip[64];
+    char acre[32];
+    unsigned dapo;
 };
 
 static struct pipe pipes[AIRPLAY_DEV_MAX];
 static const struct pipe *shown;
 static unsigned shown_cover_serial;
 static unsigned serial;
+static char last_id[sizeof(((struct airplay_dev *)0)->id)];
 
 static unsigned long now_ms(void)
 {
@@ -104,10 +139,11 @@ static int b64(int c)
     return -1;
 }
 
-// Decode base64 text, skipping whitespace and padding. Returns a malloc'd buffer.
+// Decode base64 text, skipping whitespace and padding. Returns a malloc'd buffer
+// with a NUL after the data, so text items can be used as strings.
 static uint8_t *b64_decode(const char *s, size_t n, size_t *out_len)
 {
-    uint8_t *out = malloc(n / 4 * 3 + 3);
+    uint8_t *out = malloc(n / 4 * 3 + 4);
     uint32_t acc = 0;
     int bits = 0;
     size_t o = 0;
@@ -126,59 +162,246 @@ static uint8_t *b64_decode(const char *s, size_t n, size_t *out_len)
             out[o++] = (uint8_t)(acc >> bits);
         }
     }
+    out[o] = '\0';
     *out_len = o;
     return out;
+}
+
+// Copy a text item, dropping control characters
+static void set_text(char *dst, size_t size, const uint8_t *src, size_t n)
+{
+    size_t o = 0;
+
+    for (size_t i = 0; i < n && o + 1 < size; i++)
+        if (src[i] >= 0x20 && src[i] != 0x7f)
+            dst[o++] = (char)src[i];
+    dst[o] = '\0';
+}
+
+static double position(const struct pipe *p, unsigned long t)
+{
+    double pos = p->now.elapsed;
+
+    if (!p->now.paused)
+        pos += (double)(t - p->now.at) / 1000.0 * (p->rate_known ? p->rate : 1.0);
+    if (p->now.duration > 0 && pos > p->now.duration)
+        pos = p->now.duration;
+    return pos < 0 ? 0 : pos;
+}
+
+// Freeze the clock at the current position, then apply a pause or rate change
+static void clock_update(struct pipe *p)
+{
+    unsigned long t = now_ms();
+
+    p->now.elapsed = position(p, t);
+    p->now.at = t;
+    p->now.paused = p->rtsp_paused || (p->rate_known && p->rate <= 0);
+}
+
+static void set_elapsed(struct pipe *p, double elapsed)
+{
+    p->now.elapsed = elapsed;
+    p->now.at = now_ms();
+    p->now.has_elapsed = true;
+}
+
+#if SP_UI_PLIST
+static bool plist_real(plist_t dict, const char *key, double *v)
+{
+    plist_t n = plist_dict_get_item(dict, key);
+
+    if (!n || plist_get_node_type(n) != PLIST_REAL)
+        return false;
+    plist_get_real_val(n, v);
+    return true;
+}
+
+static bool plist_str_is(plist_t dict, const char *key, const char *want)
+{
+    plist_t n = plist_dict_get_item(dict, key);
+    const char *s;
+
+    if (!n || plist_get_node_type(n) != PLIST_STRING)
+        return false;
+    s = plist_get_string_ptr(n, NULL);
+    return s && !strcmp(s, want);
+}
+
+// AirPlay 2 now playing info: POST /command with updateMRNowPlayingInfo, the same
+// fields shairport-sync's metadata hub reads (elapsed time, rate and duration)
+static void handle_copl(struct pipe *p, const uint8_t *data, size_t n)
+{
+    plist_t root = NULL, params, npi;
+    double v;
+
+    if (n > UINT32_MAX || plist_from_memory((const char *)data, (uint32_t)n, &root, NULL) != PLIST_ERR_SUCCESS)
+        return;
+    if (!root || plist_get_node_type(root) != PLIST_DICT || !plist_str_is(root, "type", "updateMRNowPlayingInfo"))
+        goto done;
+    params = plist_dict_get_item(root, "params");
+    if (!params || plist_get_node_type(params) != PLIST_DICT || !plist_str_is(params, "type", "npi-text"))
+        goto done;
+    npi = plist_dict_get_item(params, "params");
+    if (!npi || plist_get_node_type(npi) != PLIST_DICT)
+        goto done;
+    clock_update(p);
+    if (plist_str_is(params, "mergePolicy", "replace")) {
+        // A new item: everything not in it is unknown again
+        p->now.has_elapsed = false;
+        p->now.duration = 0;
+        p->now.title[0] = p->now.artist[0] = '\0';
+        p->rate_known = false;
+    }
+    if (plist_real(npi, "kMRMediaRemoteNowPlayingInfoPlaybackRate", &v)) {
+        p->rate = v;
+        p->rate_known = true;
+    }
+    if (plist_real(npi, "kMRMediaRemoteNowPlayingInfoDuration", &v) && v > 0)
+        p->now.duration = v;
+    if (plist_real(npi, "kMRMediaRemoteNowPlayingInfoElapsedTime", &v) && v >= 0)
+        set_elapsed(p, v);
+    clock_update(p);
+done:
+    plist_free(root);
+}
+#endif
+
+static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size_t n)
+{
+    unsigned start, cur, end;
+
+    switch (code) {
+    case PBEG:
+        // A new stream right after the last one keeps its place in the order
+        if (!p->lingering)
+            p->started = now_ms();
+        p->playing = true;
+        p->lingering = false;
+        p->rtsp_paused = false;
+        clock_update(p);
+        break;
+    case PRSM:
+    case PRES:
+        if (!p->playing) {
+            if (!p->lingering)
+                p->started = now_ms();
+            p->playing = true;
+            p->lingering = false;
+        }
+        p->rtsp_paused = false;
+        clock_update(p);
+        break;
+    case PAUS:
+        p->rtsp_paused = true;
+        clock_update(p);
+        break;
+    case PEND:
+        // Keep the cover: AirPlay 2 only sends artwork again when it changes
+        p->playing = false;
+        // Frozen until the next stream starts
+        p->rtsp_paused = true;
+        p->lingering = true;
+        p->stopped_at = now_ms();
+        clock_update(p);
+        break;
+    case AEND:
+        // Nothing played for active_state_timeout: a complete stop
+        p->lingering = false;
+        p->dapo = 0;
+        break;
+    case PICT:
+        if (!data || n == 0)
+            break;
+        free(p->cover);
+        p->cover = malloc(n);
+        if (!p->cover) {
+            p->cover_len = 0;
+            break;
+        }
+        memcpy(p->cover, data, n);
+        p->cover_len = n;
+        p->cover_serial++;
+        break;
+    case PRGR:
+        // "start/current/end" RTP timestamps, unsigned differences survive wrapping
+        if (data && sscanf((const char *)data, "%u/%u/%u", &start, &cur, &end) == 3) {
+            set_elapsed(p, (double)(uint32_t)(cur - start) / META_RTP_RATE);
+            p->now.duration = (double)(uint32_t)(end - start) / META_RTP_RATE;
+            clock_update(p);
+        }
+        break;
+#if SP_UI_PLIST
+    case COPL:
+        if (data)
+            handle_copl(p, data, n);
+        break;
+#endif
+    case CLIP:
+        if (data)
+            set_text(p->clip, sizeof(p->clip), data, n);
+        break;
+    case ACRE:
+        if (data)
+            set_text(p->acre, sizeof(p->acre), data, n);
+        break;
+    case DAPO:
+        // The source's DACP port from its mDNS record, 0 when it went away
+        p->dapo = data ? (unsigned)strtoul((const char *)data, NULL, 10) : 0;
+        if (p->dapo > 65535)
+            p->dapo = 0;
+        break;
+    default:
+        break;
+    }
+}
+
+static void handle_core(struct pipe *p, uint32_t code, const uint8_t *data, size_t n)
+{
+    switch (code) {
+    case MINM:
+        set_text(p->now.title, sizeof(p->now.title), data, n);
+        break;
+    case ASAR:
+        set_text(p->now.artist, sizeof(p->now.artist), data, n);
+        break;
+    case ASTM:
+        // Track length in ms, network order
+        if (n == 4)
+            p->now.duration = (double)((uint32_t)data[0] << 24 | (uint32_t)data[1] << 16 |
+                                       (uint32_t)data[2] << 8 | data[3]) / 1000.0;
+        break;
+    default:
+        break;
+    }
 }
 
 // One complete "<item>...</item>" in item (NUL terminated)
 static void handle_item(struct pipe *p, const char *item)
 {
+    static const char tag[] = "<data encoding=\"base64\">";
     unsigned type, code, length;
     const char *it = strstr(item, "<item>");
+    const char *d, *e;
+    uint8_t *data = NULL;
+    size_t n = 0;
 
     if (!it || sscanf(it, "<item><type>%x</type><code>%x</code><length>%u</length>", &type, &code,
                       &length) != 3)
         return;
-    if (type != SSNC)
+    if (type != SSNC && type != CORE)
         return;
-    switch (code) {
-    case PBEG:
-        p->playing = true;
-        p->started = now_ms();
-        break;
-    case PRSM:
-        if (!p->playing) {
-            p->playing = true;
-            p->started = now_ms();
-        }
-        break;
-    case PEND:
-        // Keep the cover: AirPlay 2 only sends artwork again when it changes
-        p->playing = false;
-        break;
-    case PICT: {
-        const char *d = strstr(it, "<data encoding=\"base64\">");
-        const char *e = d ? strstr(d, "</data>") : NULL;
-        size_t n = 0;
-        uint8_t *img;
-
-        if (!e || length == 0)
-            break;
-        d += strlen("<data encoding=\"base64\">");
-        img = b64_decode(d, (size_t)(e - d), &n);
-        if (!img || n == 0) {
-            free(img);
-            break;
-        }
-        free(p->cover);
-        p->cover = img;
-        p->cover_len = n;
-        p->cover_serial++;
-        break;
+    d = length ? strstr(it, tag) : NULL;
+    e = d ? strstr(d, "</data>") : NULL;
+    if (e) {
+        d += strlen(tag);
+        data = b64_decode(d, (size_t)(e - d), &n);
     }
-    default:
-        break;
-    }
+    if (type == SSNC)
+        handle_ssnc(p, code, data, n);
+    else if (data)
+        handle_core(p, code, data, n);
+    free(data);
 }
 
 static void parse(struct pipe *p)
@@ -263,10 +486,19 @@ void meta_poll(const struct airplay_dev *devs, int n)
             pipe_open(p);
         if (p->fd >= 0)
             drain(p);
+        p->now.remote = p->clip[0] && p->acre[0] && p->dapo;
     }
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
         if (pipes[i].used && !pipes[i].seen)
             pipe_close(&pipes[i]);
+}
+
+// Playing, or stopped so recently that more may follow
+static bool active(struct pipe *p)
+{
+    if (p->lingering && now_ms() - p->stopped_at > META_STOP_GRACE_MS)
+        p->lingering = false;
+    return p->playing || p->lingering;
 }
 
 const uint8_t *meta_cover(size_t *len, unsigned *out_serial)
@@ -275,17 +507,44 @@ const uint8_t *meta_cover(size_t *len, unsigned *out_serial)
 
     // The device that started playing first wins, until it stops
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
-        const struct pipe *p = &pipes[i];
+        struct pipe *p = &pipes[i];
 
-        if (p->used && p->playing && p->cover_len && (!best || p->started < best->started))
+        if (p->used && active(p) && p->cover_len && (!best || p->started < best->started))
             best = p;
     }
     if (best != shown || (best && best->cover_serial != shown_cover_serial)) {
         shown = best;
         shown_cover_serial = best ? best->cover_serial : 0;
         serial++;
+        if (best)
+            snprintf(last_id, sizeof(last_id), "%s", best->id);
     }
     *out_serial = serial;
     *len = best ? best->cover_len : 0;
     return best ? best->cover : NULL;
+}
+
+const char *meta_last_device(void)
+{
+    return last_id;
+}
+
+const struct meta_now *meta_now(void)
+{
+    return shown ? &shown->now : NULL;
+}
+
+double meta_position(const struct meta_now *now)
+{
+    if (!now)
+        return 0;
+    // meta_now() hands out the struct inside its pipe
+    return position((const struct pipe *)((const char *)now - offsetof(struct pipe, now)), now_ms());
+}
+
+bool meta_remote(const char *cmd)
+{
+    if (!shown || !shown->now.remote)
+        return false;
+    return dacp_send(shown->clip, shown->dapo, shown->acre, cmd);
 }

@@ -41,9 +41,11 @@ else()
     endif()
 endif()
 
-add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c src/bt.c src/bt_ui.c src/gesture.c src/home.c src/net.c src/meta.c src/cover.c src/touch.c src/touch_q.c)
+add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c src/bt.c src/bt_ui.c src/gesture.c src/home.c src/net.c src/meta.c src/cover.c src/touch.c src/touch_q.c src/dacp.c)
 target_compile_options(seamless-point-ui PRIVATE -Wall -Wextra)
-target_link_libraries(seamless-point-ui PRIVATE ${LVGL_TARGET} m)
+# DACP remote control requests run on a short-lived thread
+find_package(Threads REQUIRED)
+target_link_libraries(seamless-point-ui PRIVATE ${LVGL_TARGET} m Threads::Threads)
 
 # Hardware volume through alsa-lib, optional so the host simulator builds without it
 find_package(PkgConfig)
@@ -65,6 +67,16 @@ if(AVCODEC_FOUND)
     target_link_libraries(seamless-point-ui PRIVATE PkgConfig::AVCODEC)
 else()
     message(STATUS "libavcodec not found, building without cover art")
+endif()
+# AirPlay 2 track position from the now playing plist, optional like libavcodec
+if(PkgConfig_FOUND)
+    pkg_check_modules(PLIST IMPORTED_TARGET libplist-2.0)
+endif()
+if(PLIST_FOUND)
+    target_compile_definitions(seamless-point-ui PRIVATE SP_UI_PLIST=1)
+    target_link_libraries(seamless-point-ui PRIVATE PkgConfig::PLIST)
+else()
+    message(STATUS "libplist not found, building without AirPlay 2 track position")
 endif()
 
 install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

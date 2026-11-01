@@ -53,6 +53,10 @@ static void input_init(void)
 
 #elif LV_USE_LINUX_FBDEV
 
+// Stable names created by udev for the round display (99-seamless-point.rules)
+#define SP_UI_FB_ROUND "/dev/fb-round"
+#define SP_UI_TOUCH_ROUND "/dev/input/touch-round"
+
 static lv_display_t *display_init(void)
 {
     const char *path = getenv("SP_UI_FBDEV");
@@ -60,7 +64,7 @@ static lv_display_t *display_init(void)
     int fd;
 
     if (!path || !*path)
-        path = "/dev/fb0";
+        path = access(SP_UI_FB_ROUND, F_OK) == 0 ? SP_UI_FB_ROUND : "/dev/fb0";
 
     // fbdev driver reports no errors, so probe the device first
     fd = open(path, O_RDWR | O_CLOEXEC);
@@ -130,6 +134,8 @@ static void input_init(void)
     bool fallback = false;
     const char *path = getenv("SP_UI_EVDEV");
 
+    if ((!path || !*path) && access(SP_UI_TOUCH_ROUND, F_OK) == 0)
+        path = SP_UI_TOUCH_ROUND;
     if (!path || !*path)
         path = find_touch(buf, sizeof(buf), &fallback);
     if (!path) {

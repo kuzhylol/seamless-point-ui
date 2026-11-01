@@ -70,8 +70,8 @@ Environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SP_UI_FBDEV` | `/dev/fb0` | Framebuffer device. Use `/dev/fb1` if another driver owns fb0. |
-| `SP_UI_EVDEV` | autodetect | Touch device. Autodetect picks the first `/dev/input/eventN` with absolute X and `INPUT_PROP_DIRECT`, falls back to `/dev/input/event0` (logged as a fallback, may not be a touchscreen), else runs without input. |
+| `SP_UI_FBDEV` | `/dev/fb-round`, else `/dev/fb0` | Framebuffer device. `/dev/fb-round` is the udev link to the GC9A01 panel, whichever fbN it gets. |
+| `SP_UI_EVDEV` | `/dev/input/touch-round`, else autodetect | Touch device. `/dev/input/touch-round` is the udev link to the CST816S. Autodetect picks the first `/dev/input/eventN` with absolute X and `INPUT_PROP_DIRECT`, falls back to `/dev/input/event0` (logged as a fallback, may not be a touchscreen), else runs without input. |
 
 The app prints the detected framebuffer geometry and touch device at startup. It exits
 with status 1 if the framebuffer can't be opened. SIGINT/SIGTERM exit cleanly.

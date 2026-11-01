@@ -1,0 +1,147 @@
+#include "bt.h"
+
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define BT_CTL "bt-device-ctl"
+#define BT_DIR "/tmp"
+
+extern char **environ;
+
+#define BT_QUEUE 4
+
+static pid_t child = -1;
+static struct {
+    char cmd[16];
+    char arg[24];
+} queue[BT_QUEUE];
+static int queued;
+
+static const char *env_or(const char *name, const char *def)
+{
+    const char *v = getenv(name);
+    return (v && *v) ? v : def;
+}
+
+static FILE *open_file(const char *name)
+{
+    char path[256];
+
+    snprintf(path, sizeof(path), "%s/%s", env_or("BT_DEVICE_DIR", BT_DIR), name);
+    return fopen(path, "r");
+}
+
+// MAC \t NUMBER \t NAME, the number is the connected flag or the RSSI
+static int read_devices(const char *file, struct bt_dev *out, int max)
+{
+    FILE *f = open_file(file);
+    char line[160];
+    int n = 0;
+
+    if (!f)
+        return 0;
+    while (n < max && fgets(line, sizeof(line), f)) {
+        char *num, *name;
+
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!(num = strchr(line, '\t')) || !(name = strchr(num + 1, '\t')))
+            continue;
+        *num++ = '\0';
+        *name++ = '\0';
+        if (strlen(line) != 17)
+            continue;
+        memset(&out[n], 0, sizeof(out[n]));
+        memcpy(out[n].mac, line, 17);
+        snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+        out[n].rssi = atoi(num);
+        out[n].connected = out[n].rssi == 1;
+        n++;
+    }
+    fclose(f);
+    return n;
+}
+
+int bt_paired(struct bt_dev *out, int max)
+{
+    return read_devices("bt-paired", out, max);
+}
+
+int bt_found(struct bt_dev *out, int max)
+{
+    return read_devices("bt-found", out, max);
+}
+
+enum bt_pair bt_pair_state(const char *mac, int *step)
+{
+    FILE *f = open_file("bt-state");
+    char kind[8], m[24];
+    int s = 0;
+    enum bt_pair r = BT_PAIR_NONE;
+
+    *step = 0;
+    if (!f)
+        return r;
+    if (fscanf(f, "%7s %23s %d", kind, m, &s) >= 2 && !strcasecmp(m, mac)) {
+        *step = s;
+        if (!strcmp(kind, "pair"))
+            r = BT_PAIR_RUNNING;
+        else if (!strcmp(kind, "ok"))
+            r = BT_PAIR_OK;
+        else if (!strcmp(kind, "fail"))
+            r = BT_PAIR_FAIL;
+    }
+    fclose(f);
+    return r;
+}
+
+static void spawn(const char *cmd, const char *arg)
+{
+    const char *ctl = env_or("BT_DEVICE_CTL", BT_CTL);
+    char *argv[] = { (char *)ctl, (char *)cmd, arg[0] ? (char *)arg : NULL, NULL };
+
+    if (posix_spawnp(&child, ctl, NULL, NULL, argv, environ) != 0)
+        child = -1;
+}
+
+bool bt_busy(void)
+{
+    if (child >= 0 && waitpid(child, NULL, WNOHANG) != 0)
+        child = -1;
+    if (child < 0 && queued) {
+        spawn(queue[0].cmd, queue[0].arg);
+        memmove(&queue[0], &queue[1], sizeof(queue[0]) * (size_t)(--queued));
+    }
+    return child >= 0 || queued;
+}
+
+void bt_run(const char *cmd, const char *arg)
+{
+    char path[256];
+
+    // A new pairing must not see the result of an older one
+    if (!strcmp(cmd, "pair")) {
+        snprintf(path, sizeof(path), "%s/bt-state", env_or("BT_DEVICE_DIR", BT_DIR));
+        unlink(path);
+    }
+    // A full queue drops the oldest, list runs are the only ones that pile up
+    if (queued == BT_QUEUE)
+        memmove(&queue[0], &queue[1], sizeof(queue[0]) * (size_t)(--queued));
+    snprintf(queue[queued].cmd, sizeof(queue[queued].cmd), "%s", cmd);
+    snprintf(queue[queued].arg, sizeof(queue[queued].arg), "%s", arg ? arg : "");
+    queued++;
+    bt_busy();
+}
+
+void bt_cancel(void)
+{
+    queued = 0;
+    if (child >= 0)
+        kill(child, SIGTERM);
+}

@@ -3,6 +3,8 @@
 #include <string.h>
 
 #include "airplay.h"
+#include "bt_ui.h"
+#include "gesture.h"
 #include "volume.h"
 
 #if LV_FONT_MONTSERRAT_24
@@ -28,6 +30,7 @@
 #define SP_POLL_MS 500
 // A device change must persist this many polls, so a switch doesn't flicker its screen
 #define SP_DEBOUNCE 3
+#define SP_GESTURE_MS 50
 
 struct tile {
     struct airplay_dev dev;
@@ -43,6 +46,7 @@ static struct tile tiles[AIRPLAY_DEV_MAX];
 static int ntiles;
 static int pending;
 static lv_timer_t *poll_timer;
+static lv_timer_t *gesture_timer;
 
 static lv_obj_t *label_create(lv_obj_t *parent, const char *text, lv_color_t color,
                               const lv_font_t *font, int32_t y)
@@ -179,6 +183,7 @@ static void empty_tile_create(lv_obj_t *tile)
     ring_create(tile, lv_color_hex(SP_COLOR_TRACK));
     label_create(tile, "Seamless Point", lv_color_white(), SP_FONT_BIG, -12);
     label_create(tile, "No devices", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 20);
+    label_create(tile, "Hold to add Bluetooth", lv_color_hex(0x5a6470), LV_FONT_DEFAULT, 48);
 }
 
 static int active_index(void)
@@ -269,6 +274,18 @@ static void poll_cb(lv_timer_t *timer)
     }
 }
 
+// CST816S long press opens the Bluetooth screens, and closes them again
+static void gesture_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!gesture_long_press())
+        return;
+    if (!bt_ui_active())
+        bt_ui_open();
+    else if (!bt_ui_holding())
+        bt_ui_close();
+}
+
 void ui_create(lv_obj_t *scr)
 {
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
@@ -295,6 +312,8 @@ void ui_create(lv_obj_t *scr)
 
     tiles_build(devs, airplay_devices(devs, AIRPLAY_DEV_MAX));
     poll_timer = lv_timer_create(poll_cb, SP_POLL_MS, NULL);
+    bt_ui_init(scr);
+    gesture_timer = lv_timer_create(gesture_cb, SP_GESTURE_MS, NULL);
 }
 
 void ui_destroy(void)
@@ -302,6 +321,10 @@ void ui_destroy(void)
     if (poll_timer) {
         lv_timer_delete(poll_timer);
         poll_timer = NULL;
+    }
+    if (gesture_timer) {
+        lv_timer_delete(gesture_timer);
+        gesture_timer = NULL;
     }
     volume_close_all();
 }

@@ -23,7 +23,7 @@
 #define BT_LIST_W 190
 #define BT_LIST_H 112
 #define BT_SCAN_SECONDS "30"
-#define BT_POLL_MS 500
+#define BT_POLL_MS 250
 #define BT_FORGET_MS 1500
 #define BT_DONE_MS 1500
 
@@ -57,6 +57,8 @@ static int nrows;
 // Device of the pairing or details view
 static struct bt_dev dev;
 static bool waiting;
+// Connect (true) or disconnect (false) running from the details view
+static bool connecting;
 
 static void show(enum view v);
 static void show_later(enum view v);
@@ -418,11 +420,16 @@ static void pair_create_view(void)
 
 /* ---- Details ---- */
 
+static void detail_refresh(void);
+
 static void on_connect(lv_event_t *e)
 {
     (void)e;
-    bt_run(dev.connected ? "disconnect" : "connect", dev.mac);
+    connecting = !dev.connected;
+    bt_run(connecting ? "connect" : "disconnect", dev.mac);
     waiting = true;
+    // Show it right away, the command takes seconds
+    detail_refresh();
 }
 
 static void forget_anim_cb(void *obj, int32_t v)
@@ -469,10 +476,13 @@ static void detail_refresh(void)
             dev.connected = d[i].connected;
     if (!busy)
         waiting = false;
-    lv_label_set_text(status, dev.connected ? LV_SYMBOL_OK " Connected" : "Paired");
-    lv_obj_set_style_text_color(status, dev.connected ? lv_palette_main(LV_PALETTE_CYAN)
-                                                      : lv_color_hex(BT_COLOR_TEXT_DIM), 0);
-    lv_label_set_text(action_lbl, waiting ? "..." : dev.connected ? "Disconnect" : "Connect");
+    if (waiting)
+        lv_label_set_text(status, connecting ? "Connecting..." : "Disconnecting...");
+    else
+        lv_label_set_text(status, dev.connected ? LV_SYMBOL_OK " Connected" : "Paired");
+    lv_obj_set_style_text_color(status, dev.connected && !waiting ? lv_palette_main(LV_PALETTE_CYAN)
+                                                                  : lv_color_hex(BT_COLOR_TEXT_DIM), 0);
+    lv_label_set_text(action_lbl, waiting ? LV_SYMBOL_REFRESH : dev.connected ? "Disconnect" : "Connect");
     if (waiting)
         lv_obj_add_state(action_btn, LV_STATE_DISABLED);
     else

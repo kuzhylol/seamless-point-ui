@@ -41,7 +41,7 @@ else()
     endif()
 endif()
 
-add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c)
+add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c src/gesture.c)
 target_compile_options(seamless-point-ui PRIVATE -Wall -Wextra)
 target_link_libraries(seamless-point-ui PRIVATE ${LVGL_TARGET} m)
 

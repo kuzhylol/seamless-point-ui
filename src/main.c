@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "lvgl.h"
+#include "gesture.h"
 #include "ui.h"
 
 #if LV_USE_LINUX_FBDEV
@@ -146,6 +147,7 @@ static void input_init(void)
         fprintf(stderr, "seamless-point-ui: cannot open input %s, running without touch\n", path);
         return;
     }
+    gesture_open(path);
     printf("touch: %s%s\n", path, fallback ? " (fallback, not detected as touchscreen)" : "");
 }
 

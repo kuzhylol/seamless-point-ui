@@ -21,16 +21,9 @@
 #define SP_AIRPLAY_POLL_MS 500
 
 static lv_obj_t *arc;
-static lv_obj_t *value_lbl;
 static lv_obj_t *airplay_btn;
 static lv_obj_t *airplay_lbl;
 static lv_timer_t *airplay_timer;
-
-static void arc_anim_cb(void *obj, int32_t v)
-{
-    lv_arc_set_value(obj, v);
-    lv_label_set_text_fmt(value_lbl, "%d%%", (int)v);
-}
 
 static void airplay_refresh(void)
 {
@@ -105,7 +98,7 @@ void ui_create(lv_obj_t *scr)
     lv_arc_set_rotation(arc, 135);
     lv_arc_set_bg_angles(arc, 0, 270);
     lv_arc_set_range(arc, 0, 100);
-    lv_arc_set_value(arc, 0);
+    lv_arc_set_value(arc, 100);
     // Ring is decoration only, the button handles input
     lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(arc, LV_OPA_TRANSP, LV_PART_KNOB);
@@ -115,19 +108,8 @@ void ui_create(lv_obj_t *scr)
     lv_obj_set_style_arc_color(arc, lv_color_hex(SP_COLOR_TRACK), LV_PART_MAIN);
     lv_obj_set_style_arc_color(arc, lv_palette_main(LV_PALETTE_CYAN), LV_PART_INDICATOR);
 
-    value_lbl = label_create(scr, "0%", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, -48);
     label_create(scr, "Seamless Point", lv_color_white(), SP_FONT_TITLE, -16);
     airplay_button_create(scr);
-
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, arc);
-    lv_anim_set_exec_cb(&a, arc_anim_cb);
-    lv_anim_set_values(&a, 0, 100);
-    lv_anim_set_duration(&a, 2000);
-    lv_anim_set_reverse_duration(&a, 2000);
-    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_anim_start(&a);
 }
 
 void ui_destroy(void)
@@ -136,6 +118,4 @@ void ui_destroy(void)
         lv_timer_delete(airplay_timer);
         airplay_timer = NULL;
     }
-    if (arc)
-        lv_anim_delete(arc, NULL);
 }

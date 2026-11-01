@@ -10,6 +10,7 @@
 
 #include "lvgl.h"
 #include "gesture.h"
+#include "touch.h"
 #include "ui.h"
 
 #if LV_USE_LINUX_FBDEV
@@ -21,6 +22,8 @@
 
 #define SP_UI_RES 240
 #define SP_UI_MAX_SLEEP_MS 50
+// A loop pass this long delays touch handling, worth a log line
+#define SP_UI_SLOW_MS 150
 
 static volatile sig_atomic_t g_run = 1;
 
@@ -144,7 +147,8 @@ static void input_init(void)
         printf("touch: none\n");
         return;
     }
-    lv_indev_t *in = lv_evdev_create(LV_INDEV_TYPE_POINTER, path);
+    // Not lv_evdev_create: it keeps only the last state, a quick tap between two reads is lost
+    lv_indev_t *in = touch_create(path);
 
     if (!in) {
         fprintf(stderr, "seamless-point-ui: cannot open input %s, running without touch\n", path);
@@ -191,7 +195,12 @@ int main(void)
     sigaction(SIGTERM, &sa, NULL);
 
     while (g_run) {
+        uint32_t t0 = tick_ms();
         uint32_t ms = lv_timer_handler();
+        uint32_t spent = tick_ms() - t0;
+
+        if (spent > SP_UI_SLOW_MS)
+            fprintf(stderr, "seamless-point-ui: slow loop pass %u ms\n", (unsigned)spent);
         if (ms > SP_UI_MAX_SLEEP_MS)
             ms = SP_UI_MAX_SLEEP_MS;
         usleep((ms ? ms : 1) * 1000);

@@ -193,43 +193,6 @@ static bool same_rows(const struct bt_dev *d, int n)
 
 /* ---- Paired list ---- */
 
-// The row closest to the middle is bright, the others are dimmed
-static void on_list_scroll(lv_event_t *e)
-{
-    lv_obj_t *cont = lv_event_get_target(e);
-    lv_area_t ca;
-    int32_t mid, best = -1, best_d = 0;
-    uint32_t n = lv_obj_get_child_count(cont);
-
-    lv_obj_get_coords(cont, &ca);
-    mid = (ca.y1 + ca.y2) / 2;
-    for (uint32_t i = 0; i < n; i++) {
-        lv_area_t a;
-        int32_t d;
-
-        lv_obj_get_coords(lv_obj_get_child(cont, (int32_t)i), &a);
-        d = LV_ABS((a.y1 + a.y2) / 2 - mid);
-        if (best < 0 || d < best_d) {
-            best = (int32_t)i;
-            best_d = d;
-        }
-    }
-    for (uint32_t i = 0; i < n; i++) {
-        lv_obj_t *row = lv_obj_get_child(cont, (int32_t)i);
-        bool on = (int32_t)i == best;
-
-        lv_obj_t *name = lv_obj_get_child(row, 0);
-
-        // Runs on every scroll step, restyle only the rows that change
-        if (lv_obj_get_style_bg_opa(row, 0) != (on ? LV_OPA_COVER : LV_OPA_TRANSP))
-            lv_obj_set_style_bg_opa(row, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        color_sync(row, on ? lv_color_white() : lv_color_hex(BT_COLOR_DIM));
-        // Long names roll on the focused row only, the dimmed rows stay still
-        if (lv_label_get_long_mode(name) != (on ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS))
-            lv_label_set_long_mode(name, on ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS);
-    }
-}
-
 static void on_row(lv_event_t *e)
 {
     struct bt_dev *d = lv_event_get_user_data(e);
@@ -238,25 +201,32 @@ static void on_row(lv_event_t *e)
     show_later(view == VIEW_SCAN ? VIEW_PAIR : VIEW_DETAIL);
 }
 
-static void row_create(lv_obj_t *cont, struct bt_dev *d, bool dot)
+// Paired list: connected speakers are highlighted, any number of them, the rest dimmed.
+// Scan list: nothing is connected, every row plain.
+static void row_create(lv_obj_t *cont, struct bt_dev *d, bool paired)
 {
+    bool on = paired && d->connected;
+
     lv_obj_t *row = lv_button_create(cont);
     lv_obj_t *name = lv_label_create(row);
 
     lv_obj_set_size(row, BT_ROW_W, BT_ROW_H);
     lv_obj_set_style_radius(row, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(row, lv_palette_darken(LV_PALETTE_CYAN, 4), 0);
+    lv_obj_set_style_bg_opa(row, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(row, on || !paired ? lv_color_white() : lv_color_hex(BT_COLOR_DIM), 0);
     lv_obj_set_style_shadow_width(row, 0, 0);
     // Rows are 4 px apart, the margin must not reach the next one
     lv_obj_set_ext_click_area(row, BT_ROW_PAD);
     lv_obj_add_event_cb(row, on_row, LV_EVENT_CLICKED, d);
 
     lv_label_set_text(name, d->name);
-    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    // Long names roll on every row
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_width(name, BT_ROW_W - 40);
     lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(name);
-    if (dot) {
+    if (on) {
         lv_obj_t *c = lv_obj_create(row);
 
         lv_obj_remove_style_all(c);
@@ -284,21 +254,19 @@ static lv_obj_t *list_create(int32_t y)
     lv_obj_set_scroll_dir(cont, LV_DIR_VER);
     lv_obj_set_scroll_snap_y(cont, LV_SCROLL_SNAP_CENTER);
     lv_obj_set_scrollbar_mode(cont, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_event_cb(cont, on_list_scroll, LV_EVENT_SCROLL, NULL);
     return cont;
 }
 
-static void rows_fill(const struct bt_dev *d, int n, bool dots)
+static void rows_fill(const struct bt_dev *d, int n, bool paired)
 {
     lv_obj_clean(list);
     nrows = n;
     for (int i = 0; i < n; i++) {
         rows[i] = d[i];
-        row_create(list, &rows[i], dots && rows[i].connected);
+        row_create(list, &rows[i], paired);
     }
     if (n)
         lv_obj_scroll_to_view(lv_obj_get_child(list, 0), LV_ANIM_OFF);
-    lv_obj_send_event(list, LV_EVENT_SCROLL, NULL);
 }
 
 static void list_refresh(void)
@@ -320,7 +288,8 @@ static void on_add(lv_event_t *e)
 static void list_create_view(void)
 {
     // Add on top, back at the bottom
-    pill(scr, LV_SYMBOL_PLUS " Add", 96, BT_TOP_Y, lv_palette_darken(LV_PALETTE_CYAN, 2), on_add, NULL);
+    // Same size as the back button
+    lv_obj_set_height(pill(scr, LV_SYMBOL_PLUS, 44, BT_TOP_Y, lv_palette_darken(LV_PALETTE_CYAN, 2), on_add, NULL), 28);
     title = label_at(scr, "Bluetooth", lv_color_hex(BT_COLOR_TEXT_DIM), LV_FONT_DEFAULT, -64);
     list = list_create(0);
     status = label_at(scr, "", lv_color_hex(BT_COLOR_DIM), LV_FONT_DEFAULT, 0);

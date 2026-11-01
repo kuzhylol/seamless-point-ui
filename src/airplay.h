@@ -3,13 +3,24 @@
 
 #include <stdbool.h>
 
-// Selected AirPlay receiver: "v1" or "v2"
-const char *airplay_get(void);
+#define AIRPLAY_DEV_MAX 8
 
-// Switch in the background via airplay-version-ctl, returns 0 if started
-int airplay_set(const char *version);
+struct airplay_dev {
+    char id[32];   // shairport-sync instance: "usb" or BT MAC without colons
+    char name[64];
+    bool bt;
+};
 
-// True while a switch is running (also reaps the finished child)
-bool airplay_busy(void);
+// Selected AirPlay receiver of a device: "v1" or "v2"
+const char *airplay_get(const char *dev);
+
+// Switch a device in the background via airplay-version-ctl, returns 0 if started
+int airplay_set(const char *dev, const char *version);
+
+// Device being switched, NULL when idle (also reaps the finished child)
+const char *airplay_busy(void);
+
+// Connected devices (USB first), returns the count
+int airplay_devices(struct airplay_dev *out, int max);
 
 #endif /* SP_AIRPLAY_H */

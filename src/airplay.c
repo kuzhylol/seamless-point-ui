@@ -1,5 +1,6 @@
 #include "airplay.h"
 
+#include <dirent.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,11 +10,13 @@
 
 #define AIRPLAY_CONF "/etc/seamless-point/airplay.conf"
 #define AIRPLAY_CTL "airplay-version-ctl"
+#define AIRPLAY_ENV_DIR "/tmp"
 #define AIRPLAY_DEFAULT "v2"
 
 extern char **environ;
 
 static pid_t child = -1;
+static char busy_dev[32];
 
 static const char *env_or(const char *name, const char *def)
 {
@@ -21,31 +24,59 @@ static const char *env_or(const char *name, const char *def)
     return (v && *v) ? v : def;
 }
 
-const char *airplay_get(void)
+static bool valid_id(const char *s, size_t n)
 {
-    // Same parsing as airplay-version-ctl: last valid AIRPLAY= line wins
-    FILE *f = fopen(env_or("AIRPLAY_VERSION_CONF", AIRPLAY_CONF), "r");
-    const char *v = AIRPLAY_DEFAULT;
-    char line[64];
-
-    if (!f)
-        return v;
-    while (fgets(line, sizeof(line), f)) {
-        if (!strcmp(line, "AIRPLAY=v1\n") || !strcmp(line, "AIRPLAY=v1"))
-            v = "v1";
-        else if (!strcmp(line, "AIRPLAY=v2\n") || !strcmp(line, "AIRPLAY=v2"))
-            v = "v2";
-    }
-    fclose(f);
-    return v;
+    if (n == 0 || n >= sizeof(((struct airplay_dev *)0)->id))
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9')))
+            return false;
+    return true;
 }
 
-int airplay_set(const char *version)
+static void chomp(char *s)
+{
+    s[strcspn(s, "\r\n")] = '\0';
+}
+
+const char *airplay_get(const char *dev)
+{
+    // Same rules as airplay-version-ctl: last valid line wins, DEV overrides AIRPLAY
+    FILE *f = fopen(env_or("AIRPLAY_VERSION_CONF", AIRPLAY_CONF), "r");
+    const char *def = NULL, *own = NULL;
+    char line[96];
+
+    if (!f)
+        return AIRPLAY_DEFAULT;
+    while (fgets(line, sizeof(line), f)) {
+        char *eq = strchr(line, '=');
+        const char *v;
+
+        chomp(line);
+        if (!eq)
+            continue;
+        *eq = '\0';
+        if (!strcmp(eq + 1, "v1"))
+            v = "v1";
+        else if (!strcmp(eq + 1, "v2"))
+            v = "v2";
+        else
+            continue;
+        if (!strcmp(line, "AIRPLAY"))
+            def = v;
+        else if (dev && !strcmp(line, dev))
+            own = v;
+    }
+    fclose(f);
+    return own ? own : def ? def : AIRPLAY_DEFAULT;
+}
+
+int airplay_set(const char *dev, const char *version)
 {
     const char *ctl = env_or("AIRPLAY_VERSION_CTL", AIRPLAY_CTL);
-    char *argv[] = { (char *)ctl, (char *)version, NULL };
+    char *argv[] = { (char *)ctl, "set", (char *)dev, (char *)version, NULL };
 
-    if (strcmp(version, "v1") && strcmp(version, "v2"))
+    if (!dev || !valid_id(dev, strlen(dev)) || (strcmp(version, "v1") && strcmp(version, "v2")))
         return -1;
     if (airplay_busy())
         return -1;
@@ -53,15 +84,106 @@ int airplay_set(const char *version)
         child = -1;
         return -1;
     }
+    snprintf(busy_dev, sizeof(busy_dev), "%s", dev);
     return 0;
 }
 
-bool airplay_busy(void)
+const char *airplay_busy(void)
 {
     if (child < 0)
-        return false;
+        return NULL;
     if (waitpid(child, NULL, WNOHANG) == 0)
-        return true;
+        return busy_dev;
     child = -1;
-    return false;
+    return NULL;
+}
+
+// Display name from the env file written by bt-interface.sh or usb-interface.sh
+static void read_name(const char *path, char *out, size_t n)
+{
+    FILE *f = fopen(path, "r");
+    char line[160];
+
+    out[0] = '\0';
+    if (!f)
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        const char *v;
+        size_t len;
+
+        chomp(line);
+        if (!strncmp(line, "DEVICE_NAME=", 12))
+            v = line + 12;
+        else if (!strncmp(line, "USB_DEV_NAME=", 13))
+            v = line + 13;
+        else
+            continue;
+        // Drop quotes and the leading emoji, the fonts can't render it
+        while (*v == '"' || *v == '\'' || *v == ' ' || (unsigned char)*v >= 0x80)
+            v++;
+        len = strlen(v);
+        while (len && (v[len - 1] == '"' || v[len - 1] == '\'' || v[len - 1] == ' '))
+            len--;
+        if (len >= n)
+            len = n - 1;
+        memcpy(out, v, len);
+        out[len] = '\0';
+        break;
+    }
+    fclose(f);
+}
+
+static int dev_cmp(const void *a, const void *b)
+{
+    const struct airplay_dev *x = a, *y = b;
+
+    if (x->bt != y->bt)
+        return x->bt ? 1 : -1;
+    return strcmp(x->id, y->id);
+}
+
+int airplay_devices(struct airplay_dev *out, int max)
+{
+    const char *dir = env_or("AIRPLAY_ENV_DIR", AIRPLAY_ENV_DIR);
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    int n = 0;
+
+    if (!d)
+        return 0;
+    // Env files are v1-ID-extraopts.env or v2-ID-extraopts.env while a device is connected
+    while ((e = readdir(d)) && n < max) {
+        const char *s = e->d_name, *end = strstr(s, "-extraopts.env");
+        char path[512];
+        size_t len;
+        int i;
+
+        if (strncmp(s, "v1-", 3) && strncmp(s, "v2-", 3))
+            continue;
+        if (!end || strcmp(end, "-extraopts.env"))
+            continue;
+        len = (size_t)(end - (s + 3));
+        if (!valid_id(s + 3, len))
+            continue;
+        for (i = 0; i < n; i++)
+            if (strlen(out[i].id) == len && !strncmp(out[i].id, s + 3, len))
+                break;
+        // Both v1 and v2 files can exist during a switch, keep the one with a name
+        if (i < n && out[i].name[0])
+            continue;
+        if (i == n) {
+            memcpy(out[n].id, s + 3, len);
+            out[n].id[len] = '\0';
+            out[n].bt = strcmp(out[n].id, "usb") != 0;
+            n++;
+        }
+        snprintf(path, sizeof(path), "%s/%s", dir, s);
+        read_name(path, out[i].name, sizeof(out[i].name));
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++)
+        if (!out[i].name[0])
+            snprintf(out[i].name, sizeof(out[i].name), "%s", out[i].bt ? "Bluetooth Speaker" : "Headphones");
+    qsort(out, (size_t)n, sizeof(*out), dev_cmp);
+    return n;
 }

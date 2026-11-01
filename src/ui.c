@@ -5,58 +5,39 @@
 #include "airplay.h"
 
 #if LV_FONT_MONTSERRAT_24
-#define SP_FONT_TITLE (&lv_font_montserrat_24)
+#define SP_FONT_BIG (&lv_font_montserrat_24)
 #else
-#define SP_FONT_TITLE LV_FONT_DEFAULT
+#define SP_FONT_BIG LV_FONT_DEFAULT
 #endif
 
-#define SP_RING_SIZE 220
-#define SP_RING_WIDTH 10
+#define SP_RING_SIZE 232
+#define SP_RING_WIDTH 6
 #define SP_COLOR_TRACK 0x202830
 #define SP_COLOR_TEXT_DIM 0xA0A0A0
-// Button stays inside the ring's inner circle (r = 100)
+// Everything below stays inside the ring's inner circle (r = 110)
+#define SP_NAME_W 170
 #define SP_BTN_W 120
 #define SP_BTN_H 40
-#define SP_BTN_Y 40
-#define SP_AIRPLAY_POLL_MS 500
+#define SP_DOT 6
+#define SP_DOT_GAP 6
+#define SP_DOTS_Y 86
+#define SP_POLL_MS 500
+// A device change must persist this many polls, so a switch doesn't flicker its screen
+#define SP_DEBOUNCE 3
 
-static lv_obj_t *arc;
-static lv_obj_t *airplay_btn;
-static lv_obj_t *airplay_lbl;
-static lv_timer_t *airplay_timer;
+struct tile {
+    struct airplay_dev dev;
+    lv_obj_t *ring;
+    lv_obj_t *btn;
+    lv_obj_t *lbl;
+};
 
-static void airplay_refresh(void)
-{
-    bool v1 = !strcmp(airplay_get(), "v1");
-    lv_palette_t p = v1 ? LV_PALETTE_ORANGE : LV_PALETTE_CYAN;
-
-    if (airplay_busy()) {
-        lv_label_set_text(airplay_lbl, "Switching...");
-        lv_obj_add_state(airplay_btn, LV_STATE_DISABLED);
-        return;
-    }
-    lv_label_set_text(airplay_lbl, v1 ? "AirPlay 1" : "AirPlay 2");
-    lv_obj_remove_state(airplay_btn, LV_STATE_DISABLED);
-    lv_obj_set_style_bg_color(airplay_btn, lv_palette_darken(p, 2), 0);
-    lv_obj_set_style_arc_color(arc, lv_palette_main(p), LV_PART_INDICATOR);
-}
-
-static void airplay_timer_cb(lv_timer_t *t)
-{
-    (void)t;
-    // Also picks up switches made with airplay-version-ctl on the CLI
-    airplay_refresh();
-}
-
-static void on_airplay_click(lv_event_t *e)
-{
-    (void)e;
-    const char *next = strcmp(airplay_get(), "v1") ? "v1" : "v2";
-
-    if (airplay_set(next) != 0)
-        LV_LOG_WARN("couldn't switch AirPlay to %s", next);
-    airplay_refresh();
-}
+static lv_obj_t *tv;
+static lv_obj_t *dots[AIRPLAY_DEV_MAX];
+static struct tile tiles[AIRPLAY_DEV_MAX];
+static int ntiles;
+static int pending;
+static lv_timer_t *poll_timer;
 
 static lv_obj_t *label_create(lv_obj_t *parent, const char *text, lv_color_t color,
                               const lv_font_t *font, int32_t y)
@@ -65,57 +46,201 @@ static lv_obj_t *label_create(lv_obj_t *parent, const char *text, lv_color_t col
     lv_label_set_text(l, text);
     lv_obj_set_style_text_color(l, color, 0);
     lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
     return l;
 }
 
-static void airplay_button_create(lv_obj_t *scr)
+static lv_obj_t *ring_create(lv_obj_t *parent, lv_color_t color)
 {
-    airplay_btn = lv_button_create(scr);
-    lv_obj_set_size(airplay_btn, SP_BTN_W, SP_BTN_H);
-    lv_obj_align(airplay_btn, LV_ALIGN_CENTER, 0, SP_BTN_Y);
-    lv_obj_set_style_radius(airplay_btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(airplay_btn, lv_color_hex(SP_COLOR_TRACK), LV_STATE_DISABLED);
-    lv_obj_add_event_cb(airplay_btn, on_airplay_click, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *r = lv_obj_create(parent);
+    lv_obj_remove_style_all(r);
+    lv_obj_set_size(r, SP_RING_SIZE, SP_RING_SIZE);
+    lv_obj_center(r);
+    lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(r, SP_RING_WIDTH, 0);
+    lv_obj_set_style_border_color(r, color, 0);
+    lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return r;
+}
 
-    airplay_lbl = lv_label_create(airplay_btn);
-    lv_obj_set_style_text_color(airplay_lbl, lv_color_white(), 0);
-    lv_obj_center(airplay_lbl);
+static void tile_refresh(struct tile *t)
+{
+    const char *busy = airplay_busy();
+    bool v1 = !strcmp(airplay_get(t->dev.id), "v1");
+    lv_palette_t p = v1 ? LV_PALETTE_ORANGE : LV_PALETTE_CYAN;
 
-    airplay_timer = lv_timer_create(airplay_timer_cb, SP_AIRPLAY_POLL_MS, NULL);
-    airplay_refresh();
+    lv_obj_set_style_border_color(t->ring, lv_palette_main(p), 0);
+    lv_obj_set_style_bg_color(t->btn, lv_palette_darken(p, 2), 0);
+    if (busy && !strcmp(busy, t->dev.id))
+        lv_label_set_text(t->lbl, "Switching...");
+    else
+        lv_label_set_text(t->lbl, v1 ? "AirPlay 1" : "AirPlay 2");
+    // One switch at a time
+    if (busy)
+        lv_obj_add_state(t->btn, LV_STATE_DISABLED);
+    else
+        lv_obj_remove_state(t->btn, LV_STATE_DISABLED);
+}
+
+static void on_switch(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+    const char *next = strcmp(airplay_get(t->dev.id), "v1") ? "v1" : "v2";
+
+    if (airplay_set(t->dev.id, next) != 0)
+        LV_LOG_WARN("couldn't switch %s to %s", t->dev.id, next);
+    for (int i = 0; i < ntiles; i++)
+        tile_refresh(&tiles[i]);
+}
+
+static void device_tile_create(lv_obj_t *tile, struct tile *t)
+{
+    t->ring = ring_create(tile, lv_palette_main(LV_PALETTE_CYAN));
+    label_create(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
+                 lv_color_hex(SP_COLOR_TEXT_DIM), SP_FONT_BIG, -58);
+
+    lv_obj_t *name = label_create(tile, t->dev.name, lv_color_white(), SP_FONT_BIG, -20);
+    lv_obj_set_width(name, SP_NAME_W);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+
+    t->btn = lv_button_create(tile);
+    lv_obj_set_size(t->btn, SP_BTN_W, SP_BTN_H);
+    lv_obj_align(t->btn, LV_ALIGN_CENTER, 0, 35);
+    lv_obj_set_style_radius(t->btn, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(t->btn, lv_color_hex(SP_COLOR_TRACK), LV_STATE_DISABLED);
+    lv_obj_add_event_cb(t->btn, on_switch, LV_EVENT_CLICKED, t);
+
+    t->lbl = lv_label_create(t->btn);
+    lv_obj_set_style_text_color(t->lbl, lv_color_white(), 0);
+    lv_obj_center(t->lbl);
+    tile_refresh(t);
+}
+
+static void empty_tile_create(lv_obj_t *tile)
+{
+    ring_create(tile, lv_color_hex(SP_COLOR_TRACK));
+    label_create(tile, "Seamless Point", lv_color_white(), SP_FONT_BIG, -12);
+    label_create(tile, "No devices", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 20);
+}
+
+static int active_index(void)
+{
+    lv_obj_t *act = lv_tileview_get_tile_active(tv);
+    return act ? (int)lv_obj_get_index(act) : 0;
+}
+
+static void dots_update(void)
+{
+    int n = ntiles > 1 ? ntiles : 0;
+    int act = active_index();
+    int32_t x0 = -((n - 1) * (SP_DOT + SP_DOT_GAP)) / 2;
+
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+        if (i >= n) {
+            lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(dots[i], LV_ALIGN_CENTER, x0 + i * (SP_DOT + SP_DOT_GAP), SP_DOTS_Y);
+        lv_obj_set_style_bg_color(dots[i], i == act ? lv_color_white() : lv_color_hex(SP_COLOR_TRACK), 0);
+    }
+}
+
+static void on_tile_changed(lv_event_t *e)
+{
+    (void)e;
+    dots_update();
+}
+
+static void tiles_build(const struct airplay_dev *devs, int n)
+{
+    char keep[sizeof(tiles[0].dev.id)] = "";
+    int act = active_index();
+    int sel = 0;
+
+    if (act >= 0 && act < ntiles)
+        memcpy(keep, tiles[act].dev.id, sizeof(keep));
+
+    lv_obj_clean(tv);
+    ntiles = n;
+    if (n == 0) {
+        empty_tile_create(lv_tileview_add_tile(tv, 0, 0, LV_DIR_NONE));
+    }
+    for (int i = 0; i < n; i++) {
+        lv_dir_t dir = (i > 0 ? LV_DIR_LEFT : LV_DIR_NONE) | (i < n - 1 ? LV_DIR_RIGHT : LV_DIR_NONE);
+
+        tiles[i].dev = devs[i];
+        device_tile_create(lv_tileview_add_tile(tv, (uint8_t)i, 0, dir), &tiles[i]);
+        if (!strcmp(devs[i].id, keep))
+            sel = i;
+    }
+    // Stay on the same device after a rebuild
+    lv_tileview_set_tile_by_index(tv, (uint32_t)sel, 0, LV_ANIM_OFF);
+    dots_update();
+}
+
+static bool devices_changed(const struct airplay_dev *devs, int n)
+{
+    if (n != ntiles)
+        return true;
+    for (int i = 0; i < n; i++)
+        if (strcmp(devs[i].id, tiles[i].dev.id) || strcmp(devs[i].name, tiles[i].dev.name))
+            return true;
+    return false;
+}
+
+static void poll_cb(lv_timer_t *timer)
+{
+    struct airplay_dev devs[AIRPLAY_DEV_MAX];
+    int n = airplay_devices(devs, AIRPLAY_DEV_MAX);
+
+    (void)timer;
+    if (devices_changed(devs, n) && !airplay_busy()) {
+        if (++pending >= SP_DEBOUNCE) {
+            pending = 0;
+            tiles_build(devs, n);
+        }
+    } else {
+        pending = 0;
+    }
+    // Also picks up switches made with airplay-version-ctl on the CLI
+    for (int i = 0; i < ntiles; i++)
+        tile_refresh(&tiles[i]);
 }
 
 void ui_create(lv_obj_t *scr)
 {
+    struct airplay_dev devs[AIRPLAY_DEV_MAX];
+
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    arc = lv_arc_create(scr);
-    lv_obj_set_size(arc, SP_RING_SIZE, SP_RING_SIZE);
-    lv_obj_center(arc);
-    lv_arc_set_rotation(arc, 135);
-    lv_arc_set_bg_angles(arc, 0, 270);
-    lv_arc_set_range(arc, 0, 100);
-    lv_arc_set_value(arc, 100);
-    // Ring is decoration only, the button handles input
-    lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_opa(arc, LV_OPA_TRANSP, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(arc, 0, LV_PART_KNOB);
-    lv_obj_set_style_arc_width(arc, SP_RING_WIDTH, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, SP_RING_WIDTH, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc, lv_color_hex(SP_COLOR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(arc, lv_palette_main(LV_PALETTE_CYAN), LV_PART_INDICATOR);
+    tv = lv_tileview_create(scr);
+    lv_obj_set_style_bg_opa(tv, LV_OPA_TRANSP, 0);
+    lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(tv, on_tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    label_create(scr, "Seamless Point", lv_color_white(), SP_FONT_TITLE, -16);
-    airplay_button_create(scr);
+    // Page dots sit on the screen, above the tiles
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+        dots[i] = lv_obj_create(scr);
+        lv_obj_remove_style_all(dots[i]);
+        lv_obj_set_size(dots[i], SP_DOT, SP_DOT);
+        lv_obj_set_style_radius(dots[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dots[i], LV_OPA_COVER, 0);
+        lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    tiles_build(devs, airplay_devices(devs, AIRPLAY_DEV_MAX));
+    poll_timer = lv_timer_create(poll_cb, SP_POLL_MS, NULL);
 }
 
 void ui_destroy(void)
 {
-    if (airplay_timer) {
-        lv_timer_delete(airplay_timer);
-        airplay_timer = NULL;
+    if (poll_timer) {
+        lv_timer_delete(poll_timer);
+        poll_timer = NULL;
     }
 }

@@ -23,7 +23,7 @@
 #define SP_COLOR_TEXT_DIM 0xA0A0A0
 // Everything below stays inside the ramp's inner circle (r = 101)
 #define SP_NAME_W 170
-#define SP_BTN_W 120
+#define SP_BTN_W 140
 #define SP_BTN_H 40
 #define SP_DOT 6
 #define SP_DOT_GAP 6
@@ -107,7 +107,7 @@ static void tile_refresh(struct tile *t)
     if (busy && !strcmp(busy, t->dev.id))
         lv_label_set_text(t->lbl, "Switching...");
     else
-        lv_label_set_text(t->lbl, v1 ? "AirPlay 1" : "AirPlay 2");
+        lv_label_set_text(t->lbl, v1 ? "AirPlay classic" : "AirPlay 2");
     // One switch at a time
     if (busy)
         lv_obj_add_state(t->btn, LV_STATE_DISABLED);

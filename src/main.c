@@ -57,6 +57,7 @@ static void input_init(void)
 // Stable names created by udev for the round display (99-seamless-point.rules)
 #define SP_UI_FB_ROUND "/dev/fb-round"
 #define SP_UI_TOUCH_ROUND "/dev/input/touch-round"
+#define SP_UI_LONG_PRESS_MS 700
 
 static lv_display_t *display_init(void)
 {
@@ -143,10 +144,14 @@ static void input_init(void)
         printf("touch: none\n");
         return;
     }
-    if (!lv_evdev_create(LV_INDEV_TYPE_POINTER, path)) {
+    lv_indev_t *in = lv_evdev_create(LV_INDEV_TYPE_POINTER, path);
+
+    if (!in) {
         fprintf(stderr, "seamless-point-ui: cannot open input %s, running without touch\n", path);
         return;
     }
+    // LVGL's own long press opens Bluetooth, the controller gesture is only a bonus
+    lv_indev_set_long_press_time(in, SP_UI_LONG_PRESS_MS);
     gesture_open(path);
     printf("touch: %s%s\n", path, fallback ? " (fallback, not detected as touchscreen)" : "");
 }

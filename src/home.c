@@ -3,6 +3,7 @@
 #include <netinet/in.h>
 
 #include "airplay.h"
+#include "bt_ui.h"
 #include "net.h"
 
 #if LV_FONT_MONTSERRAT_24
@@ -20,7 +21,7 @@
 #define HOME_POLL_MS 1000
 
 // Logo mark: two rings open at the bottom, a small centre ring and a stem
-#define MARK_Y (-46)
+#define MARK_Y (-50)
 #define MARK_OUTER 84
 #define MARK_INNER 52
 #define MARK_RING_W 8
@@ -116,9 +117,31 @@ static void on_devices(lv_event_t *e)
     lv_screen_load_anim(pager_scr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 250, 0, false);
 }
 
+static void on_bluetooth(lv_event_t *e)
+{
+    (void)e;
+    bt_ui_open();
+}
+
+static lv_obj_t *pill(int32_t w, int32_t h, int32_t y, lv_event_cb_t cb, lv_obj_t **lbl)
+{
+    lv_obj_t *b = lv_button_create(scr);
+
+    lv_obj_set_size(b, w, h);
+    lv_obj_align(b, LV_ALIGN_CENTER, 0, y);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(HOME_COLOR_BTN), 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    *lbl = lv_label_create(b);
+    lv_obj_set_style_text_color(*lbl, lv_color_hex(HOME_COLOR_LOGO), 0);
+    lv_obj_center(*lbl);
+    return b;
+}
+
 void home_init(lv_obj_t *pager)
 {
-    lv_obj_t *btn;
+    lv_obj_t *bt_lbl;
 
     pager_scr = pager;
     scr = lv_obj_create(NULL);
@@ -127,19 +150,15 @@ void home_init(lv_obj_t *pager)
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     mark_create();
-    label_at("Seamless Point", lv_color_hex(HOME_COLOR_LOGO), HOME_FONT_BIG, 20);
-    ip_lbl = label_at("", lv_color_hex(HOME_COLOR_DIM), LV_FONT_DEFAULT, 48);
+    label_at("Seamless Point", lv_color_hex(HOME_COLOR_LOGO), HOME_FONT_BIG, 12);
+    ip_lbl = label_at("", lv_color_hex(HOME_COLOR_DIM), LV_FONT_DEFAULT, 37);
 
-    btn = lv_button_create(scr);
-    lv_obj_set_size(btn, 120, 32);
-    lv_obj_align(btn, LV_ALIGN_CENTER, 0, 82);
-    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(HOME_COLOR_BTN), 0);
-    lv_obj_set_style_shadow_width(btn, 0, 0);
-    lv_obj_add_event_cb(btn, on_devices, LV_EVENT_CLICKED, NULL);
-    btn_lbl = lv_label_create(btn);
-    lv_obj_set_style_text_color(btn_lbl, lv_color_hex(HOME_COLOR_LOGO), 0);
-    lv_obj_center(btn_lbl);
+    // Both buttons stay inside the circle at their height
+    pill(124, 30, 64, on_devices, &btn_lbl);
+    pill(112, 28, 97, on_bluetooth, &bt_lbl);
+    lv_label_set_text(bt_lbl, LV_SYMBOL_BLUETOOTH " Bluetooth");
+    // Long press anywhere also opens Bluetooth
+    lv_obj_add_event_cb(scr, on_bluetooth, LV_EVENT_LONG_PRESSED, NULL);
 
     refresh();
     timer = lv_timer_create(poll_cb, HOME_POLL_MS, NULL);

@@ -157,8 +157,16 @@ static void on_switch(lv_event_t *e)
         tile_refresh(&tiles[i]);
 }
 
+static void on_long_press(lv_event_t *e)
+{
+    (void)e;
+    if (!bt_ui_active())
+        bt_ui_open();
+}
+
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
+    lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
     t->vol = volume_create(tile, t);
     t->vol_lbl = label_create(tile, "", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 70);
     label_create(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
@@ -184,6 +192,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
 
 static void empty_tile_create(lv_obj_t *tile)
 {
+    lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
     ring_create(tile, lv_color_hex(SP_COLOR_TRACK));
     label_create(tile, "Seamless Point", lv_color_white(), SP_FONT_BIG, -12);
     label_create(tile, "No devices", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 20);

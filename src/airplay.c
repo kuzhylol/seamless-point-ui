@@ -12,6 +12,11 @@
 #define AIRPLAY_CTL "airplay-version-ctl"
 #define AIRPLAY_ENV_DIR "/tmp"
 #define AIRPLAY_DEFAULT "v2"
+#define AIRPLAY_PROC_NET "/proc/net"
+// shairport-sync RTSP ports of the USB instances, the Bluetooth ones are in their env file
+#define AIRPLAY_USB_PORT_V1 5000
+#define AIRPLAY_USB_PORT_V2 7000
+#define AIRPLAY_CLIENTS_MAX 8
 
 extern char **environ;
 
@@ -114,8 +119,9 @@ static void env_value(const char *v, char *out, size_t n)
     out[len] = '\0';
 }
 
-// Name and USB card from the env file written by bt-interface.sh or usb-interface.sh
-static void read_env(const char *path, struct airplay_dev *d)
+// Name and USB card from the env file written by bt-interface.sh or usb-interface.sh,
+// plus the RTSP port (PORT="--port N") of the receiver version the file is for
+static void read_env(const char *path, struct airplay_dev *d, unsigned *port)
 {
     FILE *f = fopen(path, "r");
     char line[160];
@@ -124,6 +130,8 @@ static void read_env(const char *path, struct airplay_dev *d)
         return;
     while (fgets(line, sizeof(line), f)) {
         chomp(line);
+        if (port && !strncmp(line, "PORT=", 5) && sscanf(line + 5, "\"--port %u", port) != 1)
+            *port = 0;
         if (!d->name[0] && !strncmp(line, "DEVICE_NAME=", 12))
             env_value(line + 12, d->name, sizeof(d->name));
         else if (!d->name[0] && !strncmp(line, "USB_DEV_NAME=", 13))
@@ -141,6 +149,54 @@ static int dev_cmp(const void *a, const void *b)
     if (x->bt != y->bt)
         return x->bt ? 1 : -1;
     return strcmp(x->id, y->id);
+}
+
+// Distinct remote addresses with an established TCP connection to port
+static int clients_on(unsigned port)
+{
+    static const char *const files[] = { "tcp", "tcp6" };
+    char seen[AIRPLAY_CLIENTS_MAX][40];
+    int n = 0;
+
+    if (!port)
+        return 0;
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[256], line[256], rem[40];
+        unsigned lport, st;
+        FILE *f;
+
+        snprintf(path, sizeof(path), "%s/%s", env_or("AIRPLAY_PROC_NET", AIRPLAY_PROC_NET), files[i]);
+        if (!(f = fopen(path, "r")))
+            continue;
+        while (fgets(line, sizeof(line), f)) {
+            int k;
+
+            // "sl: local:port remote:port st ...", hex, 01 is ESTABLISHED
+            if (sscanf(line, " %*d: %*[0-9A-Fa-f]:%x %39[0-9A-Fa-f]:%*x %x", &lport, rem, &st) != 3 ||
+                lport != port || st != 0x01)
+                continue;
+            for (k = 0; k < n && strcmp(seen[k], rem); k++)
+                ;
+            if (k == n && n < AIRPLAY_CLIENTS_MAX)
+                snprintf(seen[n++], sizeof(seen[0]), "%s", rem);
+        }
+        fclose(f);
+    }
+    return n;
+}
+
+static unsigned rtsp_port(const struct airplay_dev *d, const char *dir)
+{
+    const char *v = airplay_get(d->id);
+    struct airplay_dev scratch = { 0 };
+    char path[512];
+    unsigned port = 0;
+
+    snprintf(path, sizeof(path), "%s/%s-%s-extraopts.env", dir, v, d->id);
+    read_env(path, &scratch, &port);
+    if (!port && !d->bt)
+        port = strcmp(v, "v1") ? AIRPLAY_USB_PORT_V2 : AIRPLAY_USB_PORT_V1;
+    return port;
 }
 
 int airplay_devices(struct airplay_dev *out, int max)
@@ -180,12 +236,14 @@ int airplay_devices(struct airplay_dev *out, int max)
             n++;
         }
         snprintf(path, sizeof(path), "%s/%s", dir, s);
-        read_env(path, &out[i]);
+        read_env(path, &out[i], NULL);
     }
     closedir(d);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         if (!out[i].name[0])
             snprintf(out[i].name, sizeof(out[i].name), "%s", out[i].bt ? "Bluetooth Speaker" : "Headphones");
+        out[i].clients = clients_on(rtsp_port(&out[i], dir));
+    }
     qsort(out, (size_t)n, sizeof(*out), dev_cmp);
     return n;
 }

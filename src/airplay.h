@@ -10,6 +10,7 @@ struct airplay_dev {
     char name[64];
     char card[32]; // USB: ALSA card id
     bool bt;
+    int clients;   // AirPlay senders connected to its receiver now
 };
 
 // Selected AirPlay receiver of a device: "v1" or "v2"
@@ -21,7 +22,7 @@ int airplay_set(const char *dev, const char *version);
 // Device being switched, NULL when idle (also reaps the finished child)
 const char *airplay_busy(void);
 
-// Connected devices (USB first), returns the count
+// Connected devices (USB first) with their AirPlay clients, returns the count
 int airplay_devices(struct airplay_dev *out, int max);
 
 #endif /* SP_AIRPLAY_H */

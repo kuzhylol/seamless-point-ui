@@ -171,6 +171,12 @@ void home_show(void)
         lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, 300, 0, false);
 }
 
+void home_back(void)
+{
+    if (!home_active())
+        lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 250, 0, false);
+}
+
 bool home_active(void)
 {
     return lv_screen_active() == scr;

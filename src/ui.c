@@ -135,6 +135,8 @@ static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
     lv_arc_set_range(a, 0, 100);
     // Only the ring takes presses, swipes elsewhere reach the tileview
     lv_obj_add_flag(a, LV_OBJ_FLAG_ADV_HITTEST);
+    // Dragging the volume must not count as a swipe back to idle
+    lv_obj_remove_flag(a, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_MAIN);
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(a, lv_color_hex(SP_COLOR_TRACK), LV_PART_MAIN);
@@ -228,6 +230,14 @@ static void on_tile_changed(lv_event_t *e)
     dots_update();
 }
 
+// The idle screen sits left of the first tile, a swipe towards it goes back
+static void on_gesture(lv_event_t *e)
+{
+    (void)e;
+    if (active_index() == 0 && lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT)
+        home_back();
+}
+
 static void tiles_build(const struct airplay_dev *devs, int n)
 {
     char keep[sizeof(tiles[0].dev.id)] = "";
@@ -313,6 +323,7 @@ void ui_create(lv_obj_t *scr)
     lv_obj_set_style_bg_opa(tv, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(tv, on_tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(tv, on_gesture, LV_EVENT_GESTURE, NULL);
 
     // Page dots sit on the screen, above the tiles
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {

@@ -219,11 +219,14 @@ static struct mixer *mixer_get(const struct airplay_dev *d)
     snd_mixer_elem_t *e;
     char name[48];
 
+    // A slot is in use with either handle: Bluetooth has no snd_mixer, only the ctl.
+    // Checking m alone reopened (and leaked) a BlueALSA ctl, with its D-Bus connection,
+    // on every call until the bus refused root any more connections.
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
-        if (mixers[i].m && !strcmp(mixers[i].id, d->id))
+        if ((mixers[i].m || mixers[i].ctl) && !strcmp(mixers[i].id, d->id))
             return &mixers[i];
     for (int i = 0; i < AIRPLAY_DEV_MAX && !x; i++)
-        if (!mixers[i].m)
+        if (!mixers[i].m && !mixers[i].ctl)
             x = &mixers[i];
     if (!x || ctl_name(d, name, sizeof(name)) < 0 || in_backoff(d->id))
         return NULL;

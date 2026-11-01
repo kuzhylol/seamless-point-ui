@@ -98,37 +98,38 @@ const char *airplay_busy(void)
     return NULL;
 }
 
-// Display name from the env file written by bt-interface.sh or usb-interface.sh
-static void read_name(const char *path, char *out, size_t n)
+// Copy an env value without quotes and the leading emoji, the fonts can't render it
+static void env_value(const char *v, char *out, size_t n)
+{
+    size_t len;
+
+    while (*v == '"' || *v == '\'' || *v == ' ' || (unsigned char)*v >= 0x80)
+        v++;
+    len = strlen(v);
+    while (len && (v[len - 1] == '"' || v[len - 1] == '\'' || v[len - 1] == ' '))
+        len--;
+    if (len >= n)
+        len = n - 1;
+    memcpy(out, v, len);
+    out[len] = '\0';
+}
+
+// Name and USB card from the env file written by bt-interface.sh or usb-interface.sh
+static void read_env(const char *path, struct airplay_dev *d)
 {
     FILE *f = fopen(path, "r");
     char line[160];
 
-    out[0] = '\0';
     if (!f)
         return;
     while (fgets(line, sizeof(line), f)) {
-        const char *v;
-        size_t len;
-
         chomp(line);
-        if (!strncmp(line, "DEVICE_NAME=", 12))
-            v = line + 12;
-        else if (!strncmp(line, "USB_DEV_NAME=", 13))
-            v = line + 13;
-        else
-            continue;
-        // Drop quotes and the leading emoji, the fonts can't render it
-        while (*v == '"' || *v == '\'' || *v == ' ' || (unsigned char)*v >= 0x80)
-            v++;
-        len = strlen(v);
-        while (len && (v[len - 1] == '"' || v[len - 1] == '\'' || v[len - 1] == ' '))
-            len--;
-        if (len >= n)
-            len = n - 1;
-        memcpy(out, v, len);
-        out[len] = '\0';
-        break;
+        if (!d->name[0] && !strncmp(line, "DEVICE_NAME=", 12))
+            env_value(line + 12, d->name, sizeof(d->name));
+        else if (!d->name[0] && !strncmp(line, "USB_DEV_NAME=", 13))
+            env_value(line + 13, d->name, sizeof(d->name));
+        else if (!d->card[0] && !strncmp(line, "USB_ID=", 7))
+            env_value(line + 7, d->card, sizeof(d->card));
     }
     fclose(f);
 }
@@ -172,13 +173,14 @@ int airplay_devices(struct airplay_dev *out, int max)
         if (i < n && out[i].name[0])
             continue;
         if (i == n) {
+            memset(&out[n], 0, sizeof(out[n]));
             memcpy(out[n].id, s + 3, len);
             out[n].id[len] = '\0';
             out[n].bt = strcmp(out[n].id, "usb") != 0;
             n++;
         }
         snprintf(path, sizeof(path), "%s/%s", dir, s);
-        read_name(path, out[i].name, sizeof(out[i].name));
+        read_env(path, &out[i]);
     }
     closedir(d);
     for (int i = 0; i < n; i++)

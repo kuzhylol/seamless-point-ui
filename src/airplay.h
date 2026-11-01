@@ -8,6 +8,7 @@
 struct airplay_dev {
     char id[32];   // shairport-sync instance: "usb" or BT MAC without colons
     char name[64];
+    char card[32]; // USB: ALSA card id
     bool bt;
 };
 

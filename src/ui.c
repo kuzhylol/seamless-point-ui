@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "airplay.h"
+#include "volume.h"
 
 #if LV_FONT_MONTSERRAT_24
 #define SP_FONT_BIG (&lv_font_montserrat_24)
@@ -12,9 +13,12 @@
 
 #define SP_RING_SIZE 232
 #define SP_RING_WIDTH 6
+// Volume ramp: 270 degrees with the gap at the bottom
+#define SP_VOL_SIZE 222
+#define SP_VOL_WIDTH 10
 #define SP_COLOR_TRACK 0x202830
 #define SP_COLOR_TEXT_DIM 0xA0A0A0
-// Everything below stays inside the ring's inner circle (r = 110)
+// Everything below stays inside the ramp's inner circle (r = 101)
 #define SP_NAME_W 170
 #define SP_BTN_W 120
 #define SP_BTN_H 40
@@ -27,7 +31,8 @@
 
 struct tile {
     struct airplay_dev dev;
-    lv_obj_t *ring;
+    lv_obj_t *vol;
+    lv_obj_t *vol_lbl;
     lv_obj_t *btn;
     lv_obj_t *lbl;
 };
@@ -64,13 +69,32 @@ static lv_obj_t *ring_create(lv_obj_t *parent, lv_color_t color)
     return r;
 }
 
+static void volume_refresh(struct tile *t)
+{
+    int v;
+
+    // Don't fight the finger while the ramp is dragged
+    if (lv_obj_has_state(t->vol, LV_STATE_PRESSED))
+        return;
+    v = volume_get(&t->dev);
+    if (v < 0) {
+        lv_obj_add_state(t->vol, LV_STATE_DISABLED);
+        lv_label_set_text(t->vol_lbl, "");
+        return;
+    }
+    lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
+    lv_arc_set_value(t->vol, v);
+    lv_label_set_text_fmt(t->vol_lbl, "%d%%", v);
+}
+
 static void tile_refresh(struct tile *t)
 {
     const char *busy = airplay_busy();
     bool v1 = !strcmp(airplay_get(t->dev.id), "v1");
     lv_palette_t p = v1 ? LV_PALETTE_ORANGE : LV_PALETTE_CYAN;
 
-    lv_obj_set_style_border_color(t->ring, lv_palette_main(p), 0);
+    lv_obj_set_style_arc_color(t->vol, lv_palette_main(p), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(t->vol, lv_palette_main(p), LV_PART_KNOB);
     lv_obj_set_style_bg_color(t->btn, lv_palette_darken(p, 2), 0);
     if (busy && !strcmp(busy, t->dev.id))
         lv_label_set_text(t->lbl, "Switching...");
@@ -81,6 +105,37 @@ static void tile_refresh(struct tile *t)
         lv_obj_add_state(t->btn, LV_STATE_DISABLED);
     else
         lv_obj_remove_state(t->btn, LV_STATE_DISABLED);
+}
+
+static void on_volume(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+    int v = lv_arc_get_value(t->vol);
+
+    if (volume_set(&t->dev, v) == 0)
+        lv_label_set_text_fmt(t->vol_lbl, "%d%%", v);
+}
+
+static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
+{
+    lv_obj_t *a = lv_arc_create(parent);
+
+    lv_obj_set_size(a, SP_VOL_SIZE, SP_VOL_SIZE);
+    lv_obj_center(a);
+    lv_arc_set_rotation(a, 135);
+    lv_arc_set_bg_angles(a, 0, 270);
+    lv_arc_set_range(a, 0, 100);
+    // Only the ring takes presses, swipes elsewhere reach the tileview
+    lv_obj_add_flag(a, LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(a, lv_color_hex(SP_COLOR_TRACK), LV_PART_MAIN);
+    lv_obj_set_style_pad_all(a, 2, LV_PART_KNOB);
+    // Greyed out when the device has no hardware volume
+    lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR | LV_STATE_DISABLED);
+    lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);
+    lv_obj_add_event_cb(a, on_volume, LV_EVENT_VALUE_CHANGED, t);
+    return a;
 }
 
 static void on_switch(lv_event_t *e)
@@ -96,7 +151,8 @@ static void on_switch(lv_event_t *e)
 
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
-    t->ring = ring_create(tile, lv_palette_main(LV_PALETTE_CYAN));
+    t->vol = volume_create(tile, t);
+    t->vol_lbl = label_create(tile, "", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 70);
     label_create(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
                  lv_color_hex(SP_COLOR_TEXT_DIM), SP_FONT_BIG, -58);
 
@@ -115,6 +171,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     lv_obj_set_style_text_color(t->lbl, lv_color_white(), 0);
     lv_obj_center(t->lbl);
     tile_refresh(t);
+    volume_refresh(t);
 }
 
 static void empty_tile_create(lv_obj_t *tile)
@@ -163,6 +220,7 @@ static void tiles_build(const struct airplay_dev *devs, int n)
         memcpy(keep, tiles[act].dev.id, sizeof(keep));
 
     lv_obj_clean(tv);
+    volume_close_all();
     ntiles = n;
     if (n == 0) {
         empty_tile_create(lv_tileview_add_tile(tv, 0, 0, LV_DIR_NONE));
@@ -204,9 +262,11 @@ static void poll_cb(lv_timer_t *timer)
     } else {
         pending = 0;
     }
-    // Also picks up switches made with airplay-version-ctl on the CLI
-    for (int i = 0; i < ntiles; i++)
+    // Also picks up AirPlay switches from the CLI and volume changes from clients
+    for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);
+        volume_refresh(&tiles[i]);
+    }
 }
 
 void ui_create(lv_obj_t *scr)
@@ -243,4 +303,5 @@ void ui_destroy(void)
         lv_timer_delete(poll_timer);
         poll_timer = NULL;
     }
+    volume_close_all();
 }

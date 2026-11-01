@@ -41,8 +41,20 @@ else()
     endif()
 endif()
 
-add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c)
+add_executable(seamless-point-ui src/main.c src/ui.c src/airplay.c src/volume.c)
 target_compile_options(seamless-point-ui PRIVATE -Wall -Wextra)
 target_link_libraries(seamless-point-ui PRIVATE ${LVGL_TARGET} m)
+
+# Hardware volume through alsa-lib, optional so the host simulator builds without it
+find_package(PkgConfig)
+if(PkgConfig_FOUND)
+    pkg_check_modules(ALSA IMPORTED_TARGET alsa)
+endif()
+if(ALSA_FOUND)
+    target_compile_definitions(seamless-point-ui PRIVATE SP_UI_ALSA=1)
+    target_link_libraries(seamless-point-ui PRIVATE PkgConfig::ALSA)
+else()
+    message(STATUS "alsa-lib not found, building without hardware volume")
+endif()
 
 install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

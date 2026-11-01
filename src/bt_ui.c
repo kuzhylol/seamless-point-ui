@@ -198,7 +198,12 @@ static void on_list_scroll(lv_event_t *e)
         bool on = (int32_t)i == best;
 
         lv_obj_set_style_bg_opa(row, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_t *name = lv_obj_get_child(row, 0);
+
         lv_obj_set_style_text_color(row, on ? lv_color_white() : lv_color_hex(BT_COLOR_DIM), 0);
+        // Long names roll on the focused row only, the dimmed rows stay still
+        if (lv_label_get_long_mode(name) != (on ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS))
+            lv_label_set_long_mode(name, on ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS);
     }
 }
 

@@ -3,6 +3,7 @@
 #if SP_UI_ALSA
 
 #include <alsa/asoundlib.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -15,6 +16,12 @@ struct mixer {
     char id[sizeof(((struct airplay_dev *)0)->id)];
     snd_mixer_t *m;
     snd_mixer_elem_t *e;
+    // BT goes through the control API: BlueALSA's single device names can repeat
+    // (SCO for both HFP and HSP), and snd_mixer_load() then aborts in alsa-lib
+    snd_ctl_t *ctl;
+    snd_ctl_elem_id_t *vol;
+    snd_ctl_elem_id_t *sw;
+    unsigned channels;
     long min;
     long max;
 };
@@ -73,7 +80,120 @@ static void mixer_close(struct mixer *x)
 {
     if (x->m)
         snd_mixer_close(x->m);
+    if (x->ctl)
+        snd_ctl_close(x->ctl);
+    if (x->vol)
+        snd_ctl_elem_id_free(x->vol);
+    if (x->sw)
+        snd_ctl_elem_id_free(x->sw);
     memset(x, 0, sizeof(*x));
+}
+
+static bool ends_with(const char *s, const char *tail)
+{
+    size_t n = strlen(s), t = strlen(tail);
+
+    return n >= t && !strcmp(s + n - t, tail);
+}
+
+// Volume and switch of the A2DP stream, else of any playback stream
+static int ctl_open(struct mixer *x, const char *name)
+{
+    snd_ctl_elem_list_t *list = NULL;
+    snd_ctl_elem_info_t *info = NULL;
+    int pick = -1, ret = -1;
+    unsigned n;
+
+    if (snd_ctl_open(&x->ctl, name, SND_CTL_NONBLOCK) < 0) {
+        x->ctl = NULL;
+        return -1;
+    }
+    if (snd_ctl_elem_list_malloc(&list) < 0 || snd_ctl_elem_info_malloc(&info) < 0 ||
+        snd_ctl_elem_list(x->ctl, list) < 0)
+        goto out;
+    n = snd_ctl_elem_list_get_count(list);
+    if (!n || snd_ctl_elem_list_alloc_space(list, n) < 0 || snd_ctl_elem_list(x->ctl, list) < 0)
+        goto out;
+    n = snd_ctl_elem_list_get_used(list);
+    for (unsigned i = 0; i < n; i++) {
+        const char *e = snd_ctl_elem_list_get_name(list, i);
+
+        if (!strcmp(e, "A2DP Playback Volume") || (pick < 0 && ends_with(e, " Playback Volume")))
+            pick = (int)i;
+    }
+    if (pick < 0 || snd_ctl_elem_id_malloc(&x->vol) < 0)
+        goto out;
+    snd_ctl_elem_list_get_id(list, (unsigned)pick, x->vol);
+    snd_ctl_elem_info_set_id(info, x->vol);
+    if (snd_ctl_elem_info(x->ctl, info) < 0 || snd_ctl_elem_info_get_type(info) != SND_CTL_ELEM_TYPE_INTEGER ||
+        snd_ctl_elem_info_is_inactive(info))
+        goto out;
+    x->min = snd_ctl_elem_info_get_min(info);
+    x->max = snd_ctl_elem_info_get_max(info);
+    x->channels = snd_ctl_elem_info_get_count(info);
+    // The matching switch, "... Playback Volume" -> "... Playback Switch"
+    for (unsigned i = 0; i < n; i++) {
+        const char *e = snd_ctl_elem_list_get_name(list, i), *v = snd_ctl_elem_list_get_name(list, (unsigned)pick);
+        size_t base = strlen(v) - strlen("Volume");
+
+        if (!strncmp(e, v, base) && !strcmp(e + base, "Switch") && snd_ctl_elem_id_malloc(&x->sw) == 0) {
+            snd_ctl_elem_list_get_id(list, i, x->sw);
+            break;
+        }
+    }
+    // Volume changes from the speaker arrive as events, read them before each get
+    snd_ctl_subscribe_events(x->ctl, 1);
+    ret = x->max > x->min && x->channels ? 0 : -1;
+out:
+    if (list)
+        snd_ctl_elem_list_free_space(list);
+    snd_ctl_elem_list_free(list);
+    snd_ctl_elem_info_free(info);
+    return ret;
+}
+
+static int ctl_get(struct mixer *x, long *v)
+{
+    snd_ctl_event_t *ev;
+    snd_ctl_elem_value_t *val;
+    int r;
+
+    if (snd_ctl_event_malloc(&ev) < 0)
+        return -1;
+    while ((r = snd_ctl_read(x->ctl, ev)) > 0)
+        ;
+    snd_ctl_event_free(ev);
+    if (r < 0 && r != -EAGAIN)
+        return -1;
+    if (snd_ctl_elem_value_malloc(&val) < 0)
+        return -1;
+    snd_ctl_elem_value_set_id(val, x->vol);
+    r = snd_ctl_elem_read(x->ctl, val);
+    *v = snd_ctl_elem_value_get_integer(val, 0);
+    snd_ctl_elem_value_free(val);
+    return r < 0 ? -1 : 0;
+}
+
+static int ctl_set(struct mixer *x, long v, bool on)
+{
+    snd_ctl_elem_value_t *val;
+    int r;
+
+    if (snd_ctl_elem_value_malloc(&val) < 0)
+        return -1;
+    snd_ctl_elem_value_set_id(val, x->vol);
+    for (unsigned c = 0; c < x->channels; c++)
+        snd_ctl_elem_value_set_integer(val, c, v);
+    r = snd_ctl_elem_write(x->ctl, val);
+    if (r >= 0 && on && x->sw) {
+        snd_ctl_elem_value_clear(val);
+        snd_ctl_elem_value_set_id(val, x->sw);
+        for (unsigned c = 0; c < x->channels; c++)
+            snd_ctl_elem_value_set_boolean(val, c, 1);
+        snd_ctl_elem_write(x->ctl, val);
+    }
+    snd_ctl_elem_value_free(val);
+    return r < 0 ? -1 : 0;
 }
 
 static int ctl_name(const struct airplay_dev *d, char *out, size_t n)
@@ -109,6 +229,12 @@ static struct mixer *mixer_get(const struct airplay_dev *d)
         return NULL;
     snd_lib_error_set_handler(quiet_error);
 
+    if (d->bt) {
+        if (ctl_open(x, name) < 0)
+            goto fail;
+        snprintf(x->id, sizeof(x->id), "%s", d->id);
+        return x;
+    }
     if (snd_mixer_open(&x->m, 0) < 0) {
         x->m = NULL;
         return NULL;
@@ -139,6 +265,14 @@ int volume_get(const struct airplay_dev *d)
 
     if (!x)
         return -1;
+    if (x->ctl) {
+        if (ctl_get(x, &v) < 0) {
+            mixer_close(x);
+            backoff(d->id);
+            return -1;
+        }
+        return (int)(((v - x->min) * 100 + (x->max - x->min) / 2) / (x->max - x->min));
+    }
     // Pick up changes made by AirPlay clients or the speaker's own buttons
     if (snd_mixer_handle_events(x->m) < 0 ||
         snd_mixer_selem_get_playback_volume(x->e, SND_MIXER_SCHN_FRONT_LEFT, &v) < 0) {
@@ -159,6 +293,14 @@ int volume_set(const struct airplay_dev *d, int pct)
         pct = 0;
     if (pct > 100)
         pct = 100;
+    if (x->ctl) {
+        if (ctl_set(x, x->min + ((x->max - x->min) * pct + 50) / 100, pct > 0) < 0) {
+            mixer_close(x);
+            backoff(d->id);
+            return -1;
+        }
+        return 0;
+    }
     if (snd_mixer_selem_set_playback_volume_all(x->e, x->min + ((x->max - x->min) * pct + 50) / 100) < 0) {
         mixer_close(x);
         backoff(d->id);

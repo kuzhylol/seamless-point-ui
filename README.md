@@ -76,6 +76,17 @@ Environment variables:
 The app prints the detected framebuffer geometry and touch device at startup. It exits
 with status 1 if the framebuffer can't be opened. SIGINT/SIGTERM exit cleanly.
 
+Memory log: the app writes one line to stderr (the journal under systemd) at start,
+every 10 minutes, after a slow loop pass and when LVGL reports running out of memory
+(those two at most once a minute), and once if anonymous memory grows by more than 16 MB:
+```
+seamless-point-ui: mem periodic: rss 29412 kB, anon 6120 kB (+384), heap 3876 kB, objs 187, timers 7
+```
+`rss` and `anon` come from `/proc/self/statm` (anonymous excludes file-backed pages such
+as the mapped fonts), the number in brackets is the anonymous change since start. `heap`
+is glibc `mallinfo2()`. With LVGL's builtin allocator it is replaced by
+`lv <used>/<total> kB, frag <n>%, free block <n> B`. `objs` and `timers` count LVGL
+objects and timers. Watch it with `journalctl -u seamless-point-ui | grep "mem "`.
 If touch axes are swapped or inverted on hardware, use `lv_evdev_set_swap_axes()` /
 `lv_evdev_set_calibration()` in `input_init()`.
 

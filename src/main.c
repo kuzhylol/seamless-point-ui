@@ -10,6 +10,7 @@
 
 #include "lvgl.h"
 #include "gesture.h"
+#include "memlog.h"
 #include "touch.h"
 #include "ui.h"
 
@@ -188,6 +189,7 @@ int main(void)
     }
     input_init();
     ui_create(lv_screen_active());
+    memlog_init();
 
     // no SA_RESTART so usleep wakes up on signal
     memset(&sa, 0, sizeof(sa));
@@ -201,8 +203,10 @@ int main(void)
         uint32_t ms = lv_timer_handler();
         uint32_t spent = tick_ms() - t0;
 
-        if (spent > SP_UI_SLOW_MS)
+        if (spent > SP_UI_SLOW_MS) {
             fprintf(stderr, "seamless-point-ui: slow loop pass %u ms\n", (unsigned)spent);
+            memlog_note("slow");
+        }
         if (ms > SP_UI_MAX_SLEEP_MS)
             ms = SP_UI_MAX_SLEEP_MS;
         usleep((ms ? ms : 1) * 1000);

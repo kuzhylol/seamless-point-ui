@@ -177,6 +177,8 @@ int main(void)
 {
     struct sigaction sa;
 
+    // Under systemd stdout is a pipe, line buffering keeps startup lines in time order
+    setvbuf(stdout, NULL, _IOLBF, 0);
     lv_init();
     lv_tick_set_cb(tick_ms);
 

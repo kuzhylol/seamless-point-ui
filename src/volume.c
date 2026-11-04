@@ -8,8 +8,12 @@
 #include <string.h>
 #include <time.h>
 
+#include "ratelimit.h"
+
 // Wait before reopening a mixer that failed, e.g. a speaker without an A2DP stream yet
 #define VOLUME_RETRY_MS 3000
+// Read errors repeat on every reopen while a speaker goes away
+#define VOLUME_LOG_MS 60000
 
 // USB: the DAC's own mixer. BT: BlueALSA, which forwards it to the speaker over AVRCP.
 struct mixer {
@@ -200,6 +204,7 @@ out:
 static int ctl_get(struct mixer *x, long *v)
 {
     snd_ctl_event_t *ev;
+    static uint32_t events_logged, read_logged;
     snd_ctl_elem_value_t *val;
     int r;
 
@@ -209,7 +214,8 @@ static int ctl_get(struct mixer *x, long *v)
         ;
     snd_ctl_event_free(ev);
     if (r < 0 && r != -EAGAIN) {
-        fprintf(stderr, "seamless-point-ui: volume events failed (%d)\n", r);
+        if (log_due(&events_logged, (uint32_t)now_ms(), VOLUME_LOG_MS))
+            fprintf(stderr, "seamless-point-ui: volume events failed (%d)\n", r);
         return -1;
     }
     if (snd_ctl_elem_value_malloc(&val) < 0)
@@ -218,7 +224,7 @@ static int ctl_get(struct mixer *x, long *v)
     r = snd_ctl_elem_read(x->ctl, val);
     *v = snd_ctl_elem_value_get_integer(val, 0);
     snd_ctl_elem_value_free(val);
-    if (r < 0)
+    if (r < 0 && log_due(&read_logged, (uint32_t)now_ms(), VOLUME_LOG_MS))
         fprintf(stderr, "seamless-point-ui: volume read failed (%d)\n", r);
     return r < 0 ? -1 : 0;
 }

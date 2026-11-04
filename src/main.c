@@ -11,6 +11,7 @@
 #include "lvgl.h"
 #include "gesture.h"
 #include "memlog.h"
+#include "ratelimit.h"
 #include "touch.h"
 #include "ui.h"
 
@@ -25,6 +26,8 @@
 #define SP_UI_MAX_SLEEP_MS 50
 // A loop pass this long delays touch handling, worth a log line
 #define SP_UI_SLOW_MS 150
+// Sustained slowness would print every pass, one line a minute is enough
+#define SP_UI_SLOW_LOG_MS (60 * 1000)
 
 static volatile sig_atomic_t g_run = 1;
 
@@ -177,6 +180,7 @@ static void input_init(void)
 int main(void)
 {
     struct sigaction sa;
+    uint32_t slow_logged = 0;
 
     // Under systemd stdout is a pipe, line buffering keeps startup lines in time order
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -204,7 +208,8 @@ int main(void)
         uint32_t spent = tick_ms() - t0;
 
         if (spent > SP_UI_SLOW_MS) {
-            fprintf(stderr, "seamless-point-ui: slow loop pass %u ms\n", (unsigned)spent);
+            if (log_due(&slow_logged, tick_ms(), SP_UI_SLOW_LOG_MS))
+                fprintf(stderr, "seamless-point-ui: slow loop pass %u ms\n", (unsigned)spent);
             memlog_note("slow");
         }
         if (ms > SP_UI_MAX_SLEEP_MS)

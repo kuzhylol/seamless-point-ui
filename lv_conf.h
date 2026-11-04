@@ -7,6 +7,10 @@
 #define LV_USE_STDLIB_MALLOC  LV_STDLIB_CLIB
 #define LV_USE_STDLIB_STRING  LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
+// Same cache bounds as meta-seamless-point's seamless-point.cfg
+#define LV_CACHE_DEF_SIZE 0
+#define LV_IMAGE_HEADER_CACHE_DEF_CNT 0
+#define LV_FREETYPE_CACHE_FT_GLYPH_CNT 256
 
 #define LV_USE_OS LV_OS_NONE
 #define LV_DEF_REFR_PERIOD 16

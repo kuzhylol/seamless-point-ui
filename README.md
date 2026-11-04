@@ -94,7 +94,11 @@ Without fbdev, the build stops with `#error "lvgl built without LV_USE_LINUX_FBD
 
 meta-seamless-point's `recipes-graphics/lvgl/lvgl_%.bbappend` takes care of this. It sets
 `PACKAGECONFIG = "fbdev"` (fbdev + evdev) and adds `seamless-point.cfg`
-(`CONFIG_LV_COLOR_DEPTH_16=y`, `CONFIG_LV_FONT_MONTSERRAT_24=y`, printf logging).
+(`CONFIG_LV_COLOR_DEPTH_16=y`, `CONFIG_LV_FONT_MONTSERRAT_24=y`, printf logging). The
+cfg also selects the C library malloc, string and sprintf instead of LVGL's 64 KB
+builtin pool, which the FreeType glyph caches outgrew, and pins the image and FreeType
+cache bounds (`LV_CACHE_DEF_SIZE=0`, `LV_IMAGE_HEADER_CACHE_DEF_CNT=0`,
+`LV_FREETYPE_CACHE_FT_GLYPH_CNT=256`).
 
 Without that bbappend, enable fbdev yourself:
 

@@ -1,0 +1,173 @@
+// Platform modules the UI calls, without shairport-sync, ALSA, BlueZ or the touch device
+#include "stubs.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "airplay.h"
+#include "bt_ui.h"
+#include "cover.h"
+#include "font.h"
+#include "gesture.h"
+#include "meta.h"
+#include "net.h"
+#include "volume.h"
+
+int stub_switches;
+bool stub_cover_on;
+unsigned stub_cover_serial;
+bool stub_gesture;
+bool stub_bt_working;
+
+static const uint8_t cover_bytes[16];
+static struct meta_now now = { .title = "Title", .artist = "Artist" };
+
+const char *airplay_get(const char *dev)
+{
+    (void)dev;
+    return "v2";
+}
+
+int airplay_set(const char *dev, const char *version)
+{
+    (void)dev;
+    (void)version;
+    stub_switches++;
+    return 0;
+}
+
+const char *airplay_busy(void)
+{
+    return NULL;
+}
+
+int airplay_devices(struct airplay_dev *out, int max)
+{
+    static const char *ids[] = { "usb", "bt1" };
+    int n = max < 2 ? max : 2;
+
+    for (int i = 0; i < n; i++) {
+        memset(&out[i], 0, sizeof(out[i]));
+        strcpy(out[i].id, ids[i]);
+        strcpy(out[i].name, ids[i]);
+        out[i].bt = i > 0;
+    }
+    return n;
+}
+
+int volume_get(const struct airplay_dev *d)
+{
+    (void)d;
+    return -1;
+}
+
+int volume_set(const struct airplay_dev *d, int pct)
+{
+    (void)d;
+    (void)pct;
+    return 0;
+}
+
+void volume_close_all(void)
+{
+}
+
+void meta_poll(const struct airplay_dev *devs, int n)
+{
+    (void)devs;
+    (void)n;
+}
+
+const uint8_t *meta_cover(size_t *len, unsigned *serial)
+{
+    *len = sizeof(cover_bytes);
+    *serial = stub_cover_serial;
+    return stub_cover_on ? cover_bytes : NULL;
+}
+
+const char *meta_last_device(void)
+{
+    return "";
+}
+
+const struct meta_now *meta_now(void)
+{
+    return stub_cover_on ? &now : NULL;
+}
+
+double meta_position(const struct meta_now *n)
+{
+    (void)n;
+    return 0;
+}
+
+bool meta_remote(const char *cmd)
+{
+    (void)cmd;
+    return false;
+}
+
+// An 8x8 black RGB565 cover, freed by home.c
+uint8_t *cover_decode(const uint8_t *data, size_t len, int box, int *w, int *h)
+{
+    (void)data;
+    (void)len;
+    (void)box;
+    *w = 8;
+    *h = 8;
+    return calloc(8 * 8, 2);
+}
+
+bool net_ipv4(const char *ifname, char *out, size_t n)
+{
+    (void)ifname;
+    (void)out;
+    (void)n;
+    return false;
+}
+
+const lv_font_t *font_text(void)
+{
+    return LV_FONT_DEFAULT;
+}
+
+void gesture_open(const char *path)
+{
+    (void)path;
+}
+
+bool gesture_long_press(void)
+{
+    bool g = stub_gesture;
+
+    stub_gesture = false;
+    return g;
+}
+
+void bt_ui_init(lv_obj_t *home)
+{
+    (void)home;
+}
+
+void bt_ui_open(void)
+{
+}
+
+void bt_ui_close(void)
+{
+}
+
+bool bt_ui_active(void)
+{
+    return stub_bt_working;
+}
+
+bool bt_ui_holding(void)
+{
+    return false;
+}
+
+bool bt_ui_working(void)
+{
+    return stub_bt_working;
+}

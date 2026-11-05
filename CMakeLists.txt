@@ -79,4 +79,16 @@ else()
     message(STATUS "libplist not found, building without AirPlay 2 track position")
 endif()
 
+# Headless host tests: the real ui.c, home.c and dim.c on a dummy display
+option(SP_UI_TESTS "Build the headless host tests" OFF)
+if(SP_UI_TESTS)
+    enable_testing()
+    add_executable(sp-ui-test tests/ui_test.c tests/stubs.c src/ui.c src/home.c src/dim.c)
+    target_include_directories(sp-ui-test PRIVATE src)
+    target_compile_options(sp-ui-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(sp-ui-test PRIVATE ${LVGL_TARGET} m)
+    add_test(NAME dim-overlay COMMAND sp-ui-test overlay)
+    add_test(NAME dim-backlight COMMAND sp-ui-test backlight)
+endif()
+
 install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

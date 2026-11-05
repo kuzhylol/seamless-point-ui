@@ -72,6 +72,15 @@ Environment variables:
 |---|---|---|
 | `SP_UI_FBDEV` | `/dev/fb-round`, else `/dev/fb0` | Framebuffer device. `/dev/fb-round` is the udev link to the GC9A01 panel, whichever fbN it gets. |
 | `SP_UI_EVDEV` | `/dev/input/touch-round`, else autodetect | Touch device. `/dev/input/touch-round` is the udev link to the CST816S. Autodetect picks the first `/dev/input/eventN` with absolute X and `INPUT_PROP_DIRECT`, falls back to `/dev/input/event0` (logged as a fallback, may not be a touchscreen), else runs without input. |
+| `SP_UI_BACKLIGHT` | first `/sys/class/backlight/*` with levels, else none | Backlight used for dimming. It needs `max_brightness` above 1 and a writable `brightness`, else the UI dims with a black overlay. fbtft's on/off `fb_ili9340` (GPIO18, `max_brightness` 0) counts as none. |
+
+Dimming: after 30 s without touch the display goes to 20% brightness, never while the
+now playing cover shows. A touch or the cover showing up brings it back to full brightness.
+The touch that wakes it is swallowed, so a tap on the dark display never presses a button.
+A running Bluetooth scan or pairing holds the dim off but doesn't wake a dimmed display.
+The journal gets `seamless-point-ui: display dimmed` and `seamless-point-ui: display on`.
+The panel's backlight is on/off only, so the UI dims with a black overlay at 80% opacity.
+A PWM backlight in `/sys/class/backlight` is used instead once the device tree has one.
 
 The app prints the detected framebuffer geometry and touch device at startup. It exits
 with status 1 if the framebuffer can't be opened. SIGINT/SIGTERM exit cleanly.

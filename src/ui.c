@@ -5,6 +5,7 @@
 
 #include "airplay.h"
 #include "bt_ui.h"
+#include "dim.h"
 #include "gesture.h"
 #include "home.h"
 #include "meta.h"
@@ -488,7 +489,8 @@ void ui_long_hold(void)
 static void gesture_cb(lv_timer_t *timer)
 {
     (void)timer;
-    if (gesture_long_press())
+    // Always drained, the key of the touch that woke the display does nothing
+    if (gesture_long_press() && !dim_swallowing())
         ui_long_hold();
 }
 
@@ -530,6 +532,7 @@ void ui_create(lv_obj_t *scr)
     pager = scr;
     // Start on the idle screen, its button leads here
     home_init(scr);
+    dim_init();
 }
 
 void ui_destroy(void)
@@ -542,5 +545,6 @@ void ui_destroy(void)
         lv_timer_delete(gesture_timer);
         gesture_timer = NULL;
     }
+    dim_deinit();
     volume_close_all();
 }

@@ -349,6 +349,9 @@ static int bt_begin(int devs)
     stub_bt_working = false;
     stub_vol = -1;
     stub_ndevs = devs;
+    // The cover overlay stays wanted after its cover went (the next cover shows at once):
+    // a scenario that opened it must not leave it open for the next one
+    home_cover_show(false);
     lv_screen_load(pager);
     run(SETTLE_MS);
     lv_display_trigger_activity(NULL);

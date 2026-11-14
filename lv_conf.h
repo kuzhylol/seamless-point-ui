@@ -15,6 +15,11 @@
 #define LV_USE_OS LV_OS_NONE
 #define LV_DEF_REFR_PERIOD 16
 
+// Host tests: a failed assert aborts so a test sees it, the device halts
+#ifdef SP_UI_TEST_ASSERT
+#define LV_ASSERT_HANDLER abort();
+#define LV_ASSERT_HANDLER_INCLUDE <stdlib.h>
+#endif
 #define LV_USE_LOG 1
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 #define LV_LOG_PRINTF 1

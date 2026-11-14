@@ -217,6 +217,8 @@ static void thumb_move(struct tile *t, int pos)
 
     if (t->thumb_pos == pos)
         return;
+    if (!t->thumb)
+        return;
     lv_anim_delete(t->thumb, thumb_x_cb);
     if (t->thumb_pos < 0) {
         lv_obj_set_x(t->thumb, thumb_x(pos));
@@ -402,6 +404,18 @@ static void on_tile_tap(lv_event_t *e)
         home_cover_show(true);
 }
 
+// The highlight sits under the segments, so it is created first
+static lv_obj_t *thumb_create(lv_obj_t *btn)
+{
+    lv_obj_t *h = lv_obj_create(btn);
+    lv_obj_remove_style_all(h);
+    lv_obj_set_size(h, SP_SEG_HALF_W, SP_SEG_HALF_H);
+    lv_obj_align(h, LV_ALIGN_LEFT_MID, thumb_x(0), 0);
+    lv_obj_set_style_radius(h, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(h, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return h;
+}
 static lv_obj_t *segment_create(lv_obj_t *btn, int i)
 {
     lv_obj_t *h = lv_obj_create(btn);
@@ -465,6 +479,8 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     th_name(t->btn, "airplay-switch");
     t->lbl = lv_obj_get_child(t->btn, 0);
     lv_obj_set_style_text_font(t->lbl, TH_FONT_CAPTION, 0);
+    t->thumb = thumb_create(t->btn);
+    t->thumb_pos = -1;
     t->seg[0] = segment_create(t->btn, 0);
     t->seg[1] = segment_create(t->btn, 1);
     tile_refresh(t);
@@ -551,7 +567,9 @@ static void tiles_build(const struct airplay_dev *devs, int n)
     // A drag's last value still goes out, its tile is about to go
     for (int i = 0; i < ntiles; i++)
         volume_flush(&tiles[i]);
+    // Objects go with the clean, a stale pointer in tiles[] must not survive it
     lv_obj_clean(tv);
+    memset(tiles, 0, sizeof(tiles));
     volume_close_all();
     ntiles = n;
     if (n == 0) {

@@ -21,20 +21,32 @@ bool stub_gesture;
 bool stub_bt_working;
 int stub_selects;
 char stub_selected[32];
+int stub_ndevs = 2;
+bool stub_bt_v1;
+bool stub_follow;
+bool stub_bt_only;
+int stub_vol = -1;
+static bool set_v1[2];
+static bool was_set[2];
 
 static const uint8_t cover_bytes[16];
 static struct meta_now now = { .title = "Title", .artist = "Artist" };
 
 const char *airplay_get(const char *dev)
 {
-    (void)dev;
-    return "v2";
+    bool bt = dev && !strcmp(dev, "bt1");
+
+    if (stub_follow && dev && was_set[bt])
+        return set_v1[bt] ? "v1" : "v2";
+    return bt && stub_bt_v1 ? "v1" : "v2";
 }
 
 int airplay_set(const char *dev, const char *version)
 {
-    (void)dev;
-    (void)version;
+    if (stub_follow && dev) {
+        was_set[!strcmp(dev, "bt1")] = true;
+        set_v1[!strcmp(dev, "bt1")] = !strcmp(version, "v1");
+    }
     stub_switches++;
     return 0;
 }
@@ -47,13 +59,15 @@ const char *airplay_busy(void)
 int airplay_devices(struct airplay_dev *out, int max)
 {
     static const char *ids[] = { "usb", "bt1" };
-    int n = max < 2 ? max : 2;
+    int n = max < stub_ndevs ? max : stub_ndevs;
 
     for (int i = 0; i < n; i++) {
         memset(&out[i], 0, sizeof(out[i]));
-        strcpy(out[i].id, ids[i]);
-        strcpy(out[i].name, ids[i]);
-        out[i].bt = i > 0;
+        int k = stub_bt_only ? 1 : i;
+
+        strcpy(out[i].id, ids[k]);
+        strcpy(out[i].name, ids[k]);
+        out[i].bt = k > 0;
     }
     return n;
 }
@@ -61,7 +75,7 @@ int airplay_devices(struct airplay_dev *out, int max)
 int volume_get(const struct airplay_dev *d)
 {
     (void)d;
-    return -1;
+    return stub_vol;
 }
 
 int volume_set(const struct airplay_dev *d, int pct)

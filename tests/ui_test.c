@@ -1,5 +1,5 @@
 // Headless test of the dimming: the real ui.c, home.c and dim.c on a dummy 240x240 display
-// with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight|tap
+// with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight|tap|btconnect [v1|v2 [empty]]
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +32,8 @@ static lv_obj_t *overlay;
 static lv_obj_t *pager;
 static lv_obj_t *tv;
 static bool backlight;
+static bool btconnect;
+static bool from_empty;
 static char bl_dir[64];
 static int dims;
 static bool was_visible;
@@ -331,16 +333,134 @@ static int test_tap(void)
     return 0;
 }
 
+// A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack
+#define SETTLE_MS 2000
+#define POLL_MS 500
+
+static int ntiles_shown(void)
+{
+    return (int)lv_obj_get_child_count(tv);
+}
+
+// A scenario starts on the pager with the device list as asked, display awake
+static int bt_begin(int devs)
+{
+    cover(false);
+    stub_bt_working = false;
+    stub_vol = -1;
+    stub_ndevs = devs;
+    lv_screen_load(pager);
+    run(SETTLE_MS);
+    lv_display_trigger_activity(NULL);
+    CHECK(ntiles_shown() == (devs ? devs : 1));
+    return 0;
+}
+
+static int bt_change(int devs)
+{
+    stub_ndevs = devs;
+    lv_display_trigger_activity(NULL);
+    run(SETTLE_MS);
+    CHECK(ntiles_shown() == (devs ? devs : 1));
+    return 0;
+}
+
+// The speaker connects (1 to 2 devices) and goes again (2 to 1), in one scenario
+static int bt_cycle(void)
+{
+    CHECK(!bt_change(2));
+    CHECK(!bt_change(1));
+    return 0;
+}
+
+// Connecting a Bluetooth speaker adds an AirPlay device: the pager rebuilds its tiles
+static int test_btconnect(bool v1)
+{
+    stub_bt_v1 = v1;
+    // 0. Nothing is paired at start: the Bluetooth speaker is the first device
+    if (from_empty) {
+        stub_bt_only = true;
+        CHECK(!bt_begin(0));
+        CHECK(!bt_change(1));
+        CHECK(!bt_change(0));
+        stub_bt_only = false;
+    }
+    // a. The pager is on screen
+    CHECK(!bt_begin(1));
+    CHECK(!bt_change(2));
+    // The reverse: the speaker disconnects
+    CHECK(!bt_change(1));
+    // b. The Bluetooth screen is up while the speaker connects, then it closes to the pager
+    CHECK(!bt_begin(1));
+    stub_bt_working = true;
+    CHECK(!bt_change(2));
+    stub_bt_working = false;
+    lv_screen_load(pager);
+    run(SETTLE_MS);
+    CHECK(lv_screen_active() == pager);
+    CHECK(!bt_change(1));
+    // c. An AirPlay switch is sliding its thumb while the speaker connects
+    stub_follow = true;
+    CHECK(!bt_begin(2));
+    tap(BTN_X, BTN_Y);
+    CHECK(stub_switches > 0);
+    run(50);
+    CHECK(!bt_cycle());
+    stub_follow = false;
+    // d. A volume change from elsewhere is easing the ramp
+    CHECK(!bt_begin(1));
+    stub_vol = 30;
+    run(POLL_MS);
+    stub_vol = 80;
+    run(POLL_MS + 20);
+    CHECK(!bt_cycle());
+    stub_vol = -1;
+    // e. The cover overlay is up
+    CHECK(!bt_begin(1));
+    cover(true);
+    run(SETTLE_MS);
+    CHECK(!bt_change(2));
+    tap(BG_X, BG_Y);
+    CHECK(home_cover_visible());
+    CHECK(!bt_change(1));
+    cover(false);
+    run(SETTLE_MS);
+    // Quick flaps: shorter than the debounce, nothing rebuilds, longer ones do
+    CHECK(!bt_begin(1));
+    for (int i = 0; i < 8; i++) {
+        stub_ndevs = i % 2 ? 1 : 2;
+        run(POLL_MS * 2);
+    }
+    stub_ndevs = 1;
+    run(SETTLE_MS);
+    CHECK(ntiles_shown() == 1);
+    for (int i = 0; i < 6; i++) {
+        stub_ndevs = i % 2 ? 1 : 2;
+        run(POLL_MS * 4);
+    }
+    stub_ndevs = 2;
+    run(SETTLE_MS);
+    CHECK(ntiles_shown() == 2);
+    CHECK(!bt_change(1));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     lv_display_t *disp;
     lv_indev_t *in;
     int rc;
 
-    if (argc != 2 || (strcmp(argv[1], "overlay") && strcmp(argv[1], "backlight") && strcmp(argv[1], "tap"))) {
-        fprintf(stderr, "usage: %s overlay|backlight|tap\n", argv[0]);
+    if (argc < 2 || argc > 4 || (strcmp(argv[1], "overlay") && strcmp(argv[1], "backlight") && strcmp(argv[1], "tap") &&
+                                 strcmp(argv[1], "btconnect"))) {
+        fprintf(stderr, "usage: %s overlay|backlight|tap|btconnect [v1|v2 [empty]]\n", argv[0]);
         return 2;
     }
+    btconnect = !strcmp(argv[1], "btconnect");
+    // The speaker is not there yet, the pager starts with the USB device only
+    from_empty = btconnect && argc == 4 && !strcmp(argv[3], "empty");
+    if (btconnect)
+        stub_ndevs = from_empty ? 0 : 1;
     backlight = !strcmp(argv[1], "backlight");
     if (backlight) {
         snprintf(bl_dir, sizeof(bl_dir), "/tmp/sp-ui-test.XXXXXX");
@@ -363,7 +483,16 @@ int main(int argc, char **argv)
     ui_create(pager);
     tv = lv_obj_get_child(pager, 0);
     overlay = lv_obj_get_child(lv_layer_sys(), 0);
-    rc = strcmp(argv[1], "tap") ? test() : test_tap();
+    if (btconnect) {
+        // Both AirPlay versions of the new device, or the one asked for
+        rc = 0;
+        if (argc < 3 || !strcmp(argv[2], "v2"))
+            rc = test_btconnect(false);
+        if (!rc && (argc < 3 || !strcmp(argv[2], "v1")))
+            rc = test_btconnect(true);
+    } else {
+        rc = strcmp(argv[1], "tap") ? test() : test_tap();
+    }
     ui_destroy();
     if (!rc && backlight && brightness() != 255) {
         fprintf(stderr, "brightness not restored on exit\n");

@@ -83,11 +83,13 @@ The journal gets `seamless-point-ui: display dimmed` and `seamless-point-ui: dis
 The panel's backlight is on/off only, so the UI dims with a black overlay at 80% opacity.
 A PWM backlight in `/sys/class/backlight` is used instead once the device tree has one.
 
-Headless host test of the dimming (no ctest needed, the binary is the test):
+Headless host tests of the dimming and the metadata sessions
+(no ctest needed, the binaries are the tests):
 ```sh
 cmake -B build-test -DSP_UI_TESTS=ON
 cmake --build build-test -j
 ./build-test/sp-ui-test overlay && ./build-test/sp-ui-test backlight
+./build-test/sp-meta-test
 ```
 
 The app prints the detected framebuffer geometry and touch device at startup. It exits

@@ -89,6 +89,11 @@ if(SP_UI_TESTS)
     target_link_libraries(sp-ui-test PRIVATE ${LVGL_TARGET} m)
     add_test(NAME dim-overlay COMMAND sp-ui-test overlay)
     add_test(NAME dim-backlight COMMAND sp-ui-test backlight)
+    # meta.c on real FIFOs fed with shairport-sync items, no LVGL
+    add_executable(sp-meta-test tests/meta_test.c src/meta.c)
+    target_include_directories(sp-meta-test PRIVATE src)
+    target_compile_options(sp-meta-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME meta COMMAND sp-meta-test)
 endif()
 
 install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

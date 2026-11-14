@@ -24,6 +24,8 @@
 // After pend the cover stays until aend (shairport's active_state_timeout, 10 s by default)
 // or this long, so a stop between two tracks never shows the idle screen
 #define META_STOP_GRACE_MS 15000
+// A session ends when its sender's connection is gone this long, a track change reconnects sooner
+#define META_GONE_MS 3000
 
 #define FOURCC(a, b, c, d) \
     ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
@@ -44,6 +46,12 @@
 #define MINM FOURCC('m', 'i', 'n', 'm')
 #define ASAR FOURCC('a', 's', 'a', 'r')
 #define ASTM FOURCC('a', 's', 't', 'm')
+#define CONN FOURCC('c', 'o', 'n', 'n')
+#define DISC FOURCC('d', 'i', 's', 'c')
+#define CMOD FOURCC('c', 'm', 'o', 'd')
+#define SNAM FOURCC('s', 'n', 'a', 'm')
+#define SNUA FOURCC('s', 'n', 'u', 'a')
+#define CDID FOURCC('c', 'd', 'i', 'd')
 
 struct pipe {
     char id[sizeof(((struct airplay_dev *)0)->id)];
@@ -71,10 +79,19 @@ struct pipe {
     char clip[64];
     char acre[32];
     unsigned dapo;
+    // A sender's session is open, everything above belongs to it
+    bool session;
+    // Its connection was counted, and since when it is gone (0 while there)
+    bool had_client;
+    unsigned long gone_at;
+    // Name or model arrived since the last conn: AirPlay 2 sends them in the first SETUP, before conn
+    bool host_fresh;
 };
 
 static struct pipe pipes[AIRPLAY_DEV_MAX];
 static const struct pipe *shown;
+// Picked by meta_select(), wins over the automatic pick while it plays
+static const struct pipe *selected;
 static unsigned shown_cover_serial;
 static unsigned serial;
 static char last_id[sizeof(((struct airplay_dev *)0)->id)];
@@ -101,6 +118,8 @@ static void pipe_close(struct pipe *p)
     free(p->cover);
     if (shown == p)
         shown = NULL;
+    if (selected == p)
+        selected = NULL;
     memset(p, 0, sizeof(*p));
     p->fd = -1;
 }
@@ -206,6 +225,65 @@ static void set_elapsed(struct pipe *p, double elapsed)
     p->now.has_elapsed = true;
 }
 
+// Drop the session's cover, text, sender and play state. The DACP details only go with
+// dacp: a new connection may send acre before its conn.
+static void session_end(struct pipe *p, const char *why, bool dacp)
+{
+    if (p->session)
+        fprintf(stderr, "seamless-point-ui: %s session ended (%s)\n", p->id, why);
+    free(p->cover);
+    p->cover = NULL;
+    if (p->cover_len)
+        p->cover_serial++;
+    p->cover_len = 0;
+    memset(&p->now, 0, sizeof(p->now));
+    p->playing = false;
+    p->lingering = false;
+    p->rtsp_paused = false;
+    p->rate_known = false;
+    p->session = false;
+    p->had_client = false;
+    p->gone_at = 0;
+    if (dacp) {
+        p->clip[0] = p->acre[0] = '\0';
+        p->dapo = 0;
+    }
+    p->host_fresh = false;
+    if (selected == p)
+        selected = NULL;
+}
+
+// Items of a sender's session. disc, aend, dapo and acre never open one.
+static bool session_item(uint32_t code)
+{
+    switch (code) {
+    case CONN:
+    case CLIP:
+    case SNAM:
+    case SNUA:
+    case CMOD:
+    case CDID:
+    case PBEG:
+    case PRSM:
+    case PRES:
+    case PICT:
+    case PRGR:
+    case COPL:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void host_set(struct pipe *p, char *dst, size_t size, const char *what, const uint8_t *data, size_t n)
+{
+    if (!data)
+        return;
+    set_text(dst, size, data, n);
+    p->host_fresh = true;
+    fprintf(stderr, "seamless-point-ui: %s sender %s '%s'\n", p->id, what, dst);
+}
+
 #if SP_UI_PLIST
 static bool plist_real(plist_t dict, const char *key, double *v)
 {
@@ -270,7 +348,26 @@ done:
 static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size_t n)
 {
     unsigned start, cur, end;
+    char ip[sizeof(p->clip)];
 
+    // A new sender: nothing of the last one shows before its own items arrive.
+    // Its own name and model, sent just before conn, are kept.
+    if (code == CONN) {
+        char name[sizeof(p->now.host_name)], model[sizeof(p->now.host_model)], agent[sizeof(p->now.host_agent)];
+        bool fresh = p->host_fresh;
+
+        memcpy(name, p->now.host_name, sizeof(name));
+        memcpy(model, p->now.host_model, sizeof(model));
+        memcpy(agent, p->now.host_agent, sizeof(agent));
+        session_end(p, "new connection", false);
+        if (fresh) {
+            memcpy(p->now.host_name, name, sizeof(name));
+            memcpy(p->now.host_model, model, sizeof(model));
+            memcpy(p->now.host_agent, agent, sizeof(agent));
+        }
+    }
+    if (session_item(code))
+        p->session = true;
     switch (code) {
     case PBEG:
         // A new stream right after the last one keeps its place in the order
@@ -306,9 +403,30 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
         clock_update(p);
         break;
     case AEND:
-        // Nothing played for active_state_timeout: a complete stop
+        // Nothing played for active_state_timeout after a stop: the session is over.
+        // A pause also ends activity, a paused sender keeps its cover.
+        if (!p->playing) {
+            session_end(p, "aend", true);
+            break;
+        }
         p->lingering = false;
         p->dapo = 0;
+        break;
+    case DISC:
+        // AirPlay 2 sender gone, but not the late disc of a sender that was replaced
+        if (data)
+            set_text(ip, sizeof(ip), data, n);
+        if (!data || !p->clip[0] || !strcmp(ip, p->clip))
+            session_end(p, "disconnect", true);
+        break;
+    case SNAM:
+        host_set(p, p->now.host_name, sizeof(p->now.host_name), "name", data, n);
+        break;
+    case CMOD:
+        host_set(p, p->now.host_model, sizeof(p->now.host_model), "model", data, n);
+        break;
+    case SNUA:
+        host_set(p, p->now.host_agent, sizeof(p->now.host_agent), "agent", data, n);
         break;
     case PICT:
         if (!data || n == 0)
@@ -358,6 +476,8 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
 
 static void handle_core(struct pipe *p, uint32_t code, const uint8_t *data, size_t n)
 {
+    if (code == MINM || code == ASAR)
+        p->session = true;
     switch (code) {
     case MINM:
         set_text(p->now.title, sizeof(p->now.title), data, n);
@@ -427,7 +547,8 @@ static void parse(struct pipe *p)
     }
 }
 
-static void drain(struct pipe *p)
+// True when the writer is gone: the instance stopped or restarted
+static bool drain(struct pipe *p)
 {
     for (;;) {
         ssize_t r;
@@ -437,13 +558,14 @@ static void drain(struct pipe *p)
             char *b = realloc(p->buf, cap);
 
             if (!b)
-                return;
+                return false;
             p->buf = b;
             p->cap = cap;
         }
         r = read(p->fd, p->buf + p->len, META_READ_CHUNK);
+        // EAGAIN: nothing more now. 0: no writer at the moment.
         if (r <= 0)
-            return; // EAGAIN: nothing more now. 0: no writer at the moment.
+            return r == 0;
         p->len += (size_t)r;
         p->buf[p->len] = '\0';
         parse(p);
@@ -469,6 +591,27 @@ static struct pipe *slot(const char *id)
     return free_slot;
 }
 
+// The sender's connection gone for META_GONE_MS ends its session. Only once it was
+// counted, so a host where counting fails keeps its sessions.
+static void clients_track(struct pipe *p, int clients)
+{
+    unsigned long t = now_ms();
+
+    if (!p->session)
+        return;
+    if (clients > 0) {
+        p->had_client = true;
+        p->gone_at = 0;
+        return;
+    }
+    if (!p->had_client)
+        return;
+    if (!p->gone_at)
+        p->gone_at = t ? t : 1;
+    else if (t - p->gone_at >= META_GONE_MS)
+        session_end(p, "sender gone", true);
+}
+
 void meta_poll(const struct airplay_dev *devs, int n)
 {
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
@@ -476,16 +619,14 @@ void meta_poll(const struct airplay_dev *devs, int n)
     for (int i = 0; i < n; i++) {
         struct pipe *p;
 
-        // Only AirPlay 2 instances are built with metadata
-        if (strcmp(airplay_get(devs[i].id), "v2"))
-            continue;
         if (!(p = slot(devs[i].id)))
             continue;
         p->seen = true;
         if (p->fd < 0)
             pipe_open(p);
-        if (p->fd >= 0)
-            drain(p);
+        if (p->fd >= 0 && drain(p) && p->session)
+            session_end(p, "instance stopped", true);
+        clients_track(p, devs[i].clients);
         p->now.remote = p->clip[0] && p->acre[0] && p->dapo;
     }
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
@@ -501,15 +642,25 @@ static bool active(struct pipe *p)
     return p->playing || p->lingering;
 }
 
+// Has a cover to show now
+static bool showable(struct pipe *p)
+{
+    return p->used && p->session && active(p) && p->cover_len;
+}
+
 const uint8_t *meta_cover(size_t *len, unsigned *out_serial)
 {
-    const struct pipe *best = NULL;
+    const struct pipe *best;
 
-    // The device that started playing first wins, until it stops
-    for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+    // The selected device until its session ends or it stops
+    if (selected && !showable((struct pipe *)selected))
+        selected = NULL;
+    best = selected;
+    // Else the device that started playing first wins, until it stops
+    for (int i = 0; i < AIRPLAY_DEV_MAX && !selected; i++) {
         struct pipe *p = &pipes[i];
 
-        if (p->used && active(p) && p->cover_len && (!best || p->started < best->started))
+        if (showable(p) && (!best || p->started < best->started))
             best = p;
     }
     if (best != shown || (best && best->cover_serial != shown_cover_serial)) {
@@ -531,7 +682,108 @@ const char *meta_last_device(void)
 
 const struct meta_now *meta_now(void)
 {
-    return shown ? &shown->now : NULL;
+    return shown && shown->session ? &shown->now : NULL;
+}
+
+static struct pipe *find(const char *id)
+{
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
+        if (pipes[i].used && !strcmp(pipes[i].id, id))
+            return &pipes[i];
+    return NULL;
+}
+
+const struct meta_now *meta_device(const char *id)
+{
+    struct pipe *p = find(id);
+
+    return p && p->session ? &p->now : NULL;
+}
+
+bool meta_select(const char *id)
+{
+    struct pipe *p = find(id);
+
+    if (!p || !showable(p))
+        return false;
+    selected = p;
+    return true;
+}
+
+static bool has(const char *s, const char *what)
+{
+    return strstr(s, what) != NULL;
+}
+
+enum meta_host meta_host_kind(const struct meta_now *n)
+{
+    // AirPlay 2 model ids, MacBookPro18,3, Macmini9,1 and Mac14,2 all start with Mac
+    static const struct {
+        const char *key;
+        enum meta_host kind;
+    } models[] = {
+        { "iPhone", META_HOST_IPHONE },        { "iPad", META_HOST_IPAD },   { "iPod", META_HOST_IPOD },
+        { "Mac", META_HOST_MAC },              { "iMac", META_HOST_MAC },    { "AppleTV", META_HOST_APPLE_TV },
+        { "AudioAccessory", META_HOST_HOMEPOD },
+    }, agents[] = {
+        { "Macintosh", META_HOST_MAC }, { "Windows", META_HOST_PC },
+        { "iPhone", META_HOST_IPHONE }, { "iPad", META_HOST_IPAD },
+    }, names[] = {
+        { "iPhone", META_HOST_IPHONE }, { "iPad", META_HOST_IPAD },    { "iPod", META_HOST_IPOD },
+        { "MacBook", META_HOST_MAC },   { "iMac", META_HOST_MAC },     { "Mac mini", META_HOST_MAC },
+        { "Mac Pro", META_HOST_MAC },   { "Mac Studio", META_HOST_MAC }, { "Apple TV", META_HOST_APPLE_TV },
+        { "HomePod", META_HOST_HOMEPOD },
+    };
+
+    if (!n)
+        return META_HOST_AIRPLAY;
+    for (size_t i = 0; i < sizeof(models) / sizeof(models[0]); i++)
+        if (!strncmp(n->host_model, models[i].key, strlen(models[i].key)))
+            return models[i].kind;
+    for (size_t i = 0; i < sizeof(agents) / sizeof(agents[0]); i++)
+        if (has(n->host_agent, agents[i].key))
+            return agents[i].kind;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (has(n->host_name, names[i].key))
+            return names[i].kind;
+    return META_HOST_AIRPLAY;
+}
+
+const char *meta_host_type(enum meta_host k)
+{
+    switch (k) {
+    case META_HOST_IPHONE:
+        return "iPhone";
+    case META_HOST_IPAD:
+        return "iPad";
+    case META_HOST_IPOD:
+        return "iPod";
+    case META_HOST_MAC:
+        return "Mac";
+    case META_HOST_PC:
+        return "PC";
+    case META_HOST_APPLE_TV:
+        return "Apple TV";
+    case META_HOST_HOMEPOD:
+        return "HomePod";
+    default:
+        return "AirPlay";
+    }
+}
+
+const char *meta_host_label(const struct meta_now *n)
+{
+    enum meta_host kind = meta_host_kind(n);
+
+    // The sender's own name, else its kind ("Mac" reads better than "MacBookPro18,3"),
+    // else the model of a kind not known here
+    if (n && n->host_name[0])
+        return n->host_name;
+    if (kind != META_HOST_AIRPLAY)
+        return meta_host_type(kind);
+    if (n && n->host_model[0])
+        return n->host_model;
+    return meta_host_type(META_HOST_AIRPLAY);
 }
 
 double meta_position(const struct meta_now *now)

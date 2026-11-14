@@ -13,6 +13,7 @@ in the corners.
 
 - `src/main.c`: platform code (LVGL init, tick, fbdev/evdev or SDL, main loop, signals)
 - `src/ui.c`, `src/ui.h`: UI only, no platform code
+- `src/theme.c`, `src/theme.h`: palette, type scale, shared button style, toasts
 - `lv_conf.h`: LVGL config for the standalone build (`LV_COLOR_DEPTH 16`, fbdev + evdev)
 
 ## Build modes

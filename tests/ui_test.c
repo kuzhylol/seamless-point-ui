@@ -18,9 +18,9 @@
             return 1;                                                             \
         }                                                                         \
     } while (0)
-// The pager's AirPlay button, centre +35
+// The pager's AirPlay version control, centre +64
 #define BTN_X 120
-#define BTN_Y 155
+#define BTN_Y 184
 
 static uint32_t now = 1000;
 static bool down;

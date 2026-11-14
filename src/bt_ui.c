@@ -5,33 +5,29 @@
 #include <string.h>
 
 #include "bt.h"
+#include "theme.h"
 
-#if LV_FONT_MONTSERRAT_24
-#define BT_FONT_BIG (&lv_font_montserrat_24)
-#else
-#define BT_FONT_BIG LV_FONT_DEFAULT
-#endif
-
-#define BT_COLOR_TRACK 0x202830
-#define BT_COLOR_ROW 0x1c2128
-#define BT_COLOR_DIM 0x5a6470
-#define BT_COLOR_TEXT_DIM 0xA0A0A0
-#define BT_RING_SIZE 226
 #define BT_RING_WIDTH 6
-#define BT_ROW_W 176
-#define BT_ROW_H 36
-#define BT_LIST_W 190
-#define BT_LIST_H 112
+#define BT_ROW_W 184
+#define BT_ROW_H 44
+#define BT_ROW_GAP 6
+#define BT_ROW_ICON 30
+// Name and status line start right of the icon disc
+#define BT_ROW_TEXT_X 46
+#define BT_LIST_W 196
+#define BT_LIST_H 96
+#define BT_LIST_Y 10
+#define BT_TITLE_Y (-58)
+#define BT_SUB_Y (-40)
+#define BT_SPINNER 18
 #define BT_SCAN_SECONDS "30"
 #define BT_POLL_MS 250
 #define BT_FORGET_MS 1500
 #define BT_DONE_MS 1500
-// Extra touch margin around small targets, fingers miss them on the round screen
-#define BT_TOUCH_PAD 10
-// Top and bottom button rows, inside the circle
-#define BT_TOP_Y (-90)
-#define BT_BOTTOM_Y 76
-#define BT_ROW_PAD 2
+// Bottom button row, inside the circle
+#define BT_BOTTOM_Y 82
+// Rows are 6 px apart, the margin must not reach the next one
+#define BT_ROW_PAD 3
 
 enum view {
     VIEW_LIST,
@@ -50,6 +46,7 @@ static enum view view;
 // Widgets of the current view
 static lv_obj_t *list;
 static lv_obj_t *title;
+static lv_obj_t *subtitle;
 static lv_obj_t *status;
 static lv_obj_t *ring;
 static lv_obj_t *spinner;
@@ -82,60 +79,6 @@ static void color_sync(lv_obj_t *obj, lv_color_t c)
         lv_obj_set_style_text_color(obj, c, 0);
 }
 
-static lv_obj_t *label_at(lv_obj_t *parent, const char *text, lv_color_t color,
-                          const lv_font_t *font, int32_t y)
-{
-    lv_obj_t *l = lv_label_create(parent);
-
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_color(l, color, 0);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
-    return l;
-}
-
-static lv_obj_t *pill(lv_obj_t *parent, const char *text, int32_t w, int32_t y, lv_color_t bg,
-                      lv_event_cb_t cb, lv_obj_t **lbl)
-{
-    lv_obj_t *b = lv_button_create(parent);
-    lv_obj_t *l;
-
-    lv_obj_set_size(b, w, 34);
-    lv_obj_align(b, LV_ALIGN_CENTER, 0, y);
-    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(b, bg, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(BT_COLOR_TRACK), LV_STATE_DISABLED);
-    lv_obj_set_ext_click_area(b, BT_TOUCH_PAD);
-    if (cb)
-        lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    l = lv_label_create(b);
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_color(l, lv_color_white(), 0);
-    lv_obj_center(l);
-    if (lbl)
-        *lbl = l;
-    return b;
-}
-
-static lv_obj_t *ring_create(lv_color_t color)
-{
-    lv_obj_t *a = lv_arc_create(scr);
-
-    lv_obj_set_size(a, BT_RING_SIZE, BT_RING_SIZE);
-    lv_obj_center(a);
-    lv_arc_set_rotation(a, 270);
-    lv_arc_set_bg_angles(a, 0, 360);
-    lv_arc_set_value(a, 0);
-    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
-    lv_obj_set_style_arc_width(a, BT_RING_WIDTH, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(a, BT_RING_WIDTH, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(a, lv_color_hex(BT_COLOR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(a, color, LV_PART_INDICATOR);
-    return a;
-}
-
 static void stop_scan(void)
 {
     if (view == VIEW_SCAN)
@@ -153,28 +96,26 @@ static void on_back(lv_event_t *e)
     show_later(VIEW_LIST);
 }
 
-// Small chevron, at the top of every view but the list
-static void back_create(int32_t y)
+// Chevron at the top of every view
+static void back_create(void)
 {
-    lv_obj_t *b = lv_button_create(scr);
-    lv_obj_t *l;
+    th_back(scr, on_back);
+}
 
-    lv_obj_set_size(b, 44, 28);
-    lv_obj_align(b, LV_ALIGN_CENTER, 0, y);
-    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(BT_COLOR_ROW), 0);
-    lv_obj_set_ext_click_area(b, BT_TOUCH_PAD);
-    lv_obj_add_event_cb(b, on_back, LV_EVENT_CLICKED, NULL);
-    l = lv_label_create(b);
-    lv_label_set_text(l, LV_SYMBOL_LEFT);
-    lv_obj_set_style_text_color(l, lv_color_white(), 0);
-    lv_obj_center(l);
+// Screen title, its subtitle under it
+static void title_create(const char *text, const char *sub)
+{
+    title = th_label(scr, text, TH_FONT_LABEL, TH_TEXT, 0, BT_TITLE_Y);
+    lv_label_set_recolor(title, true);
+    th_name(title, "title");
+    subtitle = th_label(scr, sub, TH_FONT_CAPTION, TH_TEXT_3, 0, BT_SUB_Y);
+    th_name(subtitle, "subtitle");
 }
 
 static void view_reset(enum view v)
 {
     lv_obj_clean(scr);
-    list = title = status = ring = spinner = action_btn = action_lbl = forget_btn = NULL;
+    list = title = subtitle = status = ring = spinner = action_btn = action_lbl = forget_btn = NULL;
     nrows = 0;
     waiting = false;
     view = v;
@@ -202,41 +143,45 @@ static void on_row(lv_event_t *e)
 }
 
 // Paired list: connected speakers are highlighted, any number of them, the rest dimmed.
-// Scan list: nothing is connected, every row plain.
+// Scan list: nothing is connected, every row plain. Name on top, status line under it.
 static void row_create(lv_obj_t *cont, struct bt_dev *d, bool paired)
 {
     bool on = paired && d->connected;
+    lv_color_t bg = on ? th_tint(TH_BT, 30) : lv_color_hex(TH_SURFACE);
+    lv_obj_t *row = th_pill(cont, d->name, BT_ROW_W, BT_ROW_H, 0, 0, bg, on || !paired ? TH_TEXT : TH_TEXT_2,
+                            on_row, d);
+    lv_obj_t *name = lv_obj_get_child(row, 0);
+    lv_obj_t *icon = lv_obj_create(row);
+    lv_obj_t *l;
 
-    lv_obj_t *row = lv_button_create(cont);
-    lv_obj_t *name = lv_label_create(row);
-
-    lv_obj_set_size(row, BT_ROW_W, BT_ROW_H);
-    lv_obj_set_style_radius(row, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(row, lv_palette_darken(LV_PALETTE_CYAN, 4), 0);
-    lv_obj_set_style_bg_opa(row, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_text_color(row, on || !paired ? lv_color_white() : lv_color_hex(BT_COLOR_DIM), 0);
-    lv_obj_set_style_shadow_width(row, 0, 0);
-    // Rows are 4 px apart, the margin must not reach the next one
+    th_name(row, "row");
     lv_obj_set_ext_click_area(row, BT_ROW_PAD);
-    lv_obj_add_event_cb(row, on_row, LV_EVENT_CLICKED, d);
 
-    lv_label_set_text(name, d->name);
+    lv_obj_remove_style_all(icon);
+    lv_obj_set_size(icon, BT_ROW_ICON, BT_ROW_ICON);
+    lv_obj_set_style_radius(icon, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(icon, lv_color_hex(on ? TH_BT : TH_SURFACE_HI), 0);
+    lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 7, 0);
+    th_label(icon, LV_SYMBOL_BLUETOOTH, TH_FONT_BODY, on ? TH_ON_ACCENT : TH_TEXT_2, 0, 0);
+
     // Long names roll on every row
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_width(name, BT_ROW_W - 40);
-    lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(name);
-    if (on) {
-        lv_obj_t *c = lv_obj_create(row);
+    lv_obj_set_width(name, BT_ROW_W - BT_ROW_TEXT_X - 14);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, BT_ROW_TEXT_X, -8);
 
-        lv_obj_remove_style_all(c);
-        lv_obj_set_size(c, 8, 8);
-        lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(c, lv_palette_main(LV_PALETTE_CYAN), 0);
-        lv_obj_align(c, LV_ALIGN_LEFT_MID, 4, 0);
-        lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    l = lv_label_create(row);
+    lv_obj_set_style_text_font(l, TH_FONT_CAPTION, 0);
+    if (on) {
+        lv_label_set_text(l, LV_SYMBOL_OK " Connected");
+        lv_obj_set_style_text_color(l, lv_color_hex(TH_SUCCESS), 0);
+    } else {
+        lv_label_set_text(l, paired ? "Paired" : "Tap to pair");
+        // TH_TEXT_3 is too faint on a surface
+        lv_obj_set_style_text_color(l, lv_color_hex(TH_TEXT_2), 0);
     }
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, BT_ROW_TEXT_X, 9);
 }
 
 static lv_obj_t *list_create(int32_t y)
@@ -248,12 +193,13 @@ static lv_obj_t *list_create(int32_t y)
     lv_obj_align(cont, LV_ALIGN_CENTER, 0, y);
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(cont, 4, 0);
+    lv_obj_set_style_pad_row(cont, BT_ROW_GAP, 0);
     // Padding lets the first and last row reach the middle
     lv_obj_set_style_pad_ver(cont, (BT_LIST_H - BT_ROW_H) / 2, 0);
     lv_obj_set_scroll_dir(cont, LV_DIR_VER);
     lv_obj_set_scroll_snap_y(cont, LV_SCROLL_SNAP_CENTER);
     lv_obj_set_scrollbar_mode(cont, LV_SCROLLBAR_MODE_OFF);
+    th_name(cont, "list");
     return cont;
 }
 
@@ -273,9 +219,20 @@ static void list_refresh(void)
 {
     struct bt_dev d[BT_DEV_MAX];
     int n = bt_paired(d, BT_DEV_MAX);
+    int on = 0;
+    char sub[40];
 
     if (!same_rows(d, n) || !lv_obj_get_child_count(list))
         rows_fill(d, n, true);
+    for (int i = 0; i < n; i++)
+        on += d[i].connected;
+    if (!n)
+        snprintf(sub, sizeof(sub), "Tap Add to pair one");
+    else if (on)
+        snprintf(sub, sizeof(sub), "%d connected, %d paired", on, n);
+    else
+        snprintf(sub, sizeof(sub), "%d paired", n);
+    text_sync(subtitle, sub);
     text_sync(status, n ? "" : "No paired speakers");
 }
 
@@ -287,13 +244,14 @@ static void on_add(lv_event_t *e)
 
 static void list_create_view(void)
 {
-    // Add on top, back at the bottom
-    // Same size as the back button
-    lv_obj_set_height(pill(scr, LV_SYMBOL_PLUS, 44, BT_TOP_Y, lv_palette_darken(LV_PALETTE_CYAN, 2), on_add, NULL), 28);
-    title = label_at(scr, "Bluetooth", lv_color_hex(BT_COLOR_TEXT_DIM), LV_FONT_DEFAULT, -64);
-    list = list_create(0);
-    status = label_at(scr, "", lv_color_hex(BT_COLOR_DIM), LV_FONT_DEFAULT, 0);
-    back_create(BT_BOTTOM_Y);
+    // Back on top as in every view, Add at the bottom
+    back_create();
+    title_create("#4890f8 " LV_SYMBOL_BLUETOOTH "#  Bluetooth", "");
+    list = list_create(BT_LIST_Y);
+    status = th_label(scr, "", TH_FONT_BODY, TH_TEXT_2, 0, BT_LIST_Y);
+    th_name(th_pill(scr, LV_SYMBOL_PLUS "  Add", 112, 36, 0, BT_BOTTOM_Y, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT,
+                    on_add, NULL),
+            "add");
     bt_run("list", NULL);
     list_refresh();
 }
@@ -319,12 +277,12 @@ static void scan_refresh(void)
     if (!same_rows(d, n))
         rows_fill(d, n, false);
     if (running) {
-        text_sync(title, "Searching...");
-        text_sync(status, n ? "" : "Hold the speaker's BT button");
+        text_sync(title, "Searching");
+        text_sync(subtitle, "Set the speaker to pairing mode");
         text_sync(action_lbl, "Stop");
     } else {
         text_sync(title, n ? "Tap to pair" : "Nothing found");
-        text_sync(status, "");
+        text_sync(subtitle, n ? "" : "Is the speaker in pairing mode?");
         text_sync(action_lbl, "Search again");
     }
     if (lv_obj_has_flag(spinner, LV_OBJ_FLAG_HIDDEN) == running)
@@ -333,20 +291,23 @@ static void scan_refresh(void)
 
 static void scan_create_view(void)
 {
+    back_create();
+    title_create("Searching", "");
+    // Small spinner left of "Searching", a full-screen one redraws the whole ring every frame
     spinner = lv_spinner_create(scr);
-    lv_obj_set_size(spinner, BT_RING_SIZE, BT_RING_SIZE);
-    lv_obj_center(spinner);
+    lv_obj_set_size(spinner, BT_SPINNER, BT_SPINNER);
+    lv_obj_align(spinner, LV_ALIGN_CENTER, -54, BT_TITLE_Y);
     lv_obj_remove_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(spinner, BT_RING_WIDTH, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(spinner, BT_RING_WIDTH, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(spinner, lv_color_hex(BT_COLOR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(spinner, lv_palette_main(LV_PALETTE_CYAN), LV_PART_INDICATOR);
-
-    back_create(BT_TOP_Y);
-    title = label_at(scr, "Searching...", lv_color_hex(BT_COLOR_TEXT_DIM), LV_FONT_DEFAULT, -64);
-    list = list_create(0);
-    status = label_at(scr, "", lv_color_hex(BT_COLOR_DIM), LV_FONT_DEFAULT, 0);
-    action_btn = pill(scr, "Stop", 120, 76, lv_color_hex(0x2a2f36), on_scan_action, &action_lbl);
+    lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(spinner, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(spinner, lv_color_hex(TH_BT), LV_PART_INDICATOR);
+    th_name(spinner, "spinner");
+    list = list_create(BT_LIST_Y);
+    action_btn = th_pill(scr, "Stop", 120, 36, 0, BT_BOTTOM_Y, lv_color_hex(TH_SURFACE_HI), TH_TEXT, on_scan_action,
+                         NULL);
+    action_lbl = lv_obj_get_child(action_btn, 0);
+    th_name(action_btn, "stop");
     bt_run("scan", BT_SCAN_SECONDS);
     scan_refresh();
 }
@@ -382,15 +343,16 @@ static void pair_refresh(void)
     case BT_PAIR_OK:
         waiting = true;
         lv_arc_set_value(ring, 3);
+        lv_obj_set_style_arc_color(ring, lv_color_hex(TH_SUCCESS), LV_PART_INDICATOR);
         lv_label_set_text(status, LV_SYMBOL_OK " Connected");
-        lv_obj_set_style_text_color(status, lv_palette_main(LV_PALETTE_GREEN), 0);
+        lv_obj_set_style_text_color(status, lv_color_hex(TH_SUCCESS), 0);
         lv_timer_set_repeat_count(lv_timer_create(on_done, BT_DONE_MS, NULL), 1);
         break;
     case BT_PAIR_FAIL:
         waiting = true;
-        lv_obj_set_style_arc_color(ring, lv_palette_main(LV_PALETTE_RED), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(ring, lv_color_hex(TH_DANGER), LV_PART_INDICATOR);
         lv_label_set_text(status, LV_SYMBOL_CLOSE " Couldn't pair");
-        lv_obj_set_style_text_color(status, lv_palette_main(LV_PALETTE_RED), 0);
+        lv_obj_set_style_text_color(status, lv_color_hex(TH_DANGER), 0);
         lv_obj_remove_flag(action_btn, LV_OBJ_FLAG_HIDDEN);
         break;
     default: {
@@ -405,17 +367,28 @@ static void pair_refresh(void)
     }
 }
 
+static lv_obj_t *ring_create(uint32_t track, uint32_t color)
+{
+    lv_obj_t *a = th_ring(scr, BT_RING_WIDTH, track, color);
+
+    lv_arc_set_rotation(a, 270);
+    lv_arc_set_bg_angles(a, 0, 360);
+    lv_arc_set_value(a, 0);
+    th_name(a, "ring");
+    return a;
+}
+
 static void pair_create_view(void)
 {
-    ring = ring_create(lv_palette_main(LV_PALETTE_CYAN));
+    ring = ring_create(TH_SURFACE_HI, TH_BT);
     lv_arc_set_range(ring, 0, 3);
-    back_create(BT_TOP_Y);
-    label_at(scr, LV_SYMBOL_BLUETOOTH, lv_color_hex(BT_COLOR_TEXT_DIM), BT_FONT_BIG, -50);
-    title = label_at(scr, dev.name, lv_color_white(), BT_FONT_BIG, -12);
+    back_create();
+    th_label(scr, LV_SYMBOL_BLUETOOTH, TH_FONT_ICON, TH_BT, 0, -46);
+    title = th_label(scr, dev.name, TH_FONT_LABEL, TH_TEXT, 0, -12);
     lv_obj_set_width(title, 180);
     lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    status = label_at(scr, "", lv_color_hex(BT_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 22);
-    action_btn = pill(scr, "Retry", 100, 66, lv_palette_darken(LV_PALETTE_CYAN, 2), on_retry, NULL);
+    status = th_label(scr, "", TH_FONT_BODY, TH_BT, 0, 14);
+    action_btn = th_pill(scr, "Retry", 100, 36, 0, 62, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_retry, NULL);
     lv_obj_add_flag(action_btn, LV_OBJ_FLAG_HIDDEN);
     // The scan is stopped first, pairing starts once it has exited
     bt_cancel();
@@ -444,8 +417,12 @@ static void forget_anim_cb(void *obj, int32_t v)
 
 static void forget_done(lv_anim_t *a)
 {
+    char text[80];
+
     (void)a;
     bt_run("remove", dev.mac);
+    snprintf(text, sizeof(text), "Forgot %s", dev.name);
+    th_toast(LV_SYMBOL_TRASH, text, TH_DANGER);
     show_later(VIEW_LIST);
 }
 
@@ -470,43 +447,68 @@ static void on_forget(lv_event_t *e)
     }
 }
 
+// The connect or disconnect from the details view just ended
+static void result_toast(void)
+{
+    if (connecting && dev.connected)
+        th_toast(LV_SYMBOL_OK, "Connected", TH_SUCCESS);
+    else if (connecting)
+        th_toast(LV_SYMBOL_CLOSE, "Couldn't connect", TH_DANGER);
+    else if (!dev.connected)
+        th_toast(LV_SYMBOL_OK, "Disconnected", TH_SUCCESS);
+    else
+        th_toast(LV_SYMBOL_CLOSE, "Disconnect failed", TH_DANGER);
+}
+
 static void detail_refresh(void)
 {
     struct bt_dev d[BT_DEV_MAX];
     int n = bt_paired(d, BT_DEV_MAX);
     bool busy = bt_busy();
+    uint32_t c;
 
     for (int i = 0; i < n; i++)
         if (!strcmp(d[i].mac, dev.mac))
             dev.connected = d[i].connected;
-    if (!busy)
+    if (!busy && waiting) {
         waiting = false;
+        result_toast();
+    }
     if (waiting)
         text_sync(status, connecting ? "Connecting..." : "Disconnecting...");
     else
         text_sync(status, dev.connected ? LV_SYMBOL_OK " Connected" : "Paired");
-    color_sync(status, dev.connected && !waiting ? lv_palette_main(LV_PALETTE_CYAN) : lv_color_hex(BT_COLOR_TEXT_DIM));
+    c = waiting ? TH_WARNING : dev.connected ? TH_SUCCESS : TH_TEXT_2;
+    color_sync(status, lv_color_hex(c));
     text_sync(action_lbl, waiting ? LV_SYMBOL_REFRESH : dev.connected ? "Disconnect" : "Connect");
+    // Connect is the primary action, Disconnect a secondary one
+    c = dev.connected ? TH_SURFACE_HI : TH_PRIMARY;
+    if (!lv_color_eq(lv_obj_get_style_bg_color(action_btn, 0), lv_color_hex(c))) {
+        lv_obj_set_style_bg_color(action_btn, lv_color_hex(c), 0);
+        lv_obj_set_style_text_color(action_btn, lv_color_hex(dev.connected ? TH_TEXT : TH_ON_ACCENT), 0);
+    }
     if (lv_obj_has_state(action_btn, LV_STATE_DISABLED) != waiting)
         lv_obj_set_state(action_btn, LV_STATE_DISABLED, waiting);
 }
 
 static void detail_create_view(void)
 {
-    lv_obj_t *l;
-
-    ring = ring_create(lv_palette_main(LV_PALETTE_RED));
+    ring = ring_create(TH_SURFACE, TH_DANGER);
     lv_arc_set_range(ring, 0, 100);
-    back_create(BT_TOP_Y);
-    title = label_at(scr, dev.name, lv_color_white(), LV_FONT_DEFAULT, -58);
+    back_create();
+    title = th_label(scr, dev.name, TH_FONT_TITLE, TH_TEXT, 0, -54);
     lv_obj_set_width(title, 170);
     lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    status = label_at(scr, "", lv_color_hex(BT_COLOR_TEXT_DIM), LV_FONT_DEFAULT, -38);
-    label_at(scr, dev.mac, lv_color_hex(BT_COLOR_DIM), LV_FONT_DEFAULT, -20);
-    action_btn = pill(scr, "", 140, 14, lv_color_hex(0x2a2f36), on_connect, &action_lbl);
-    forget_btn = pill(scr, "Hold to forget", 140, 56, lv_color_hex(0x3b1416), NULL, &l);
-    lv_obj_set_style_text_color(l, lv_palette_lighten(LV_PALETTE_RED, 2), 0);
-    lv_obj_set_style_border_color(forget_btn, lv_palette_main(LV_PALETTE_RED), 0);
+    status = th_label(scr, "", TH_FONT_BODY, TH_TEXT_2, 0, -28);
+    th_label(scr, dev.mac, TH_FONT_CAPTION, TH_TEXT_3, 0, -8);
+    action_btn = th_pill(scr, "", 160, 44, 0, 30, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_connect, NULL);
+    action_lbl = lv_obj_get_child(action_btn, 0);
+    th_name(action_btn, "connect");
+    forget_btn = th_pill(scr, LV_SYMBOL_TRASH "  Hold to forget", 136, 36, 0, 78, th_tint(TH_DANGER, 20),
+                         TH_DANGER_TEXT, NULL, NULL);
+    th_name(forget_btn, "forget");
+    lv_obj_set_style_text_font(forget_btn, TH_FONT_CAPTION, 0);
+    lv_obj_set_style_border_color(forget_btn, lv_color_hex(TH_DANGER), 0);
     lv_obj_set_style_border_width(forget_btn, 1, 0);
     lv_obj_add_event_cb(forget_btn, on_forget, LV_EVENT_ALL, NULL);
     bt_run("list", NULL);
@@ -570,9 +572,10 @@ static void poll_cb(lv_timer_t *t)
 
 void bt_ui_init(lv_obj_t *home)
 {
+
     home_scr = home;
     scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     timer = lv_timer_create(poll_cb, BT_POLL_MS, NULL);

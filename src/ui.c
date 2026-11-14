@@ -9,48 +9,56 @@
 #include "gesture.h"
 #include "home.h"
 #include "meta.h"
+#include "theme.h"
 #include "volume.h"
 
-#if LV_FONT_MONTSERRAT_24
-#define SP_FONT_BIG (&lv_font_montserrat_24)
-#else
-#define SP_FONT_BIG LV_FONT_DEFAULT
-#endif
-
-#define SP_RING_SIZE 232
-#define SP_RING_WIDTH 6
 // Volume ramp: 270 degrees with the gap at the bottom
-#define SP_VOL_SIZE 222
-#define SP_VOL_WIDTH 10
-#define SP_COLOR_TRACK 0x202830
-#define SP_COLOR_TEXT_DIM 0xA0A0A0
-// Everything below stays inside the ramp's inner circle (r = 101)
-#define SP_NAME_W 170
-#define SP_BTN_W 140
-#define SP_BTN_H 40
+#define SP_VOL_WIDTH 14
+// Everything below stays inside the ramp's inner circle (r = 100)
+#define SP_CHIP_Y (-78)
+#define SP_NAME_Y (-50)
+#define SP_NAME_W 150
+#define SP_HERO_Y (-6)
+#define SP_CONN_Y 28
+// AirPlay version: one button, two segments, any tap toggles
+#define SP_SEG_W 128
+#define SP_SEG_H 34
+#define SP_SEG_Y 64
+#define SP_SEG_HALF_W 61
+#define SP_SEG_HALF_H 28
 #define SP_DOT 6
-#define SP_DOT_GAP 6
-#define SP_DOTS_Y 86
+#define SP_DOT_ACTIVE 16
+#define SP_DOT_GAP 4
+#define SP_DOTS_Y 98
 #define SP_POLL_MS 500
 // A device change must persist this many polls, so a switch doesn't flicker its screen
 #define SP_DEBOUNCE 3
 #define SP_GESTURE_MS 50
 // Back to the idle screen from any screen after this long without touch
 #define SP_IDLE_MS 15000
-#define SP_COLOR_CONN 0x4caf50
 // A client counts once connected this many polls in a row: Apple devices open short
 // status connections to every AirPlay receiver they see
 #define SP_CLIENT_POLLS 4
 // One hold, two reports: LVGL's long press and the controller's gesture key
 #define SP_HOLD_DEBOUNCE_MS 2000
+// The AirPlay control's highlight slides between its halves
+#define SP_THUMB_MS 200
 
 struct tile {
     struct airplay_dev dev;
     lv_obj_t *vol;
     lv_obj_t *vol_lbl;
+    lv_obj_t *pct;
     lv_obj_t *btn;
+    // "Switching..." across the control
     lv_obj_t *lbl;
+    // Accent highlight under the active segment, 0 left (AirPlay 2), 1 right (classic), -1 unset
+    lv_obj_t *thumb;
+    int thumb_pos;
+    lv_obj_t *seg[2];
     lv_obj_t *conn;
+    // Chip text last set, the label's own text ends in dots when cut
+    char conn_text[112];
 };
 
 static lv_obj_t *pager;
@@ -79,69 +87,138 @@ static uint32_t focus_at;
 static bool focused;
 // The timeout fired and nothing was touched since
 static bool timed_out;
+// Device being switched at the last poll, its toast follows when the switch is done
+static char switching_id[sizeof(tiles[0].dev.id)];
 
-static lv_obj_t *label_create(lv_obj_t *parent, const char *text, lv_color_t color,
-                              const lv_font_t *font, int32_t y)
+static bool is_v1(const char *id)
 {
-    lv_obj_t *l = lv_label_create(parent);
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_color(l, color, 0);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
-    return l;
+    return !strcmp(airplay_get(id), "v1");
 }
 
-static lv_obj_t *ring_create(lv_obj_t *parent, lv_color_t color)
+static uint32_t accent_of(const char *id)
 {
-    lv_obj_t *r = lv_obj_create(parent);
-    lv_obj_remove_style_all(r);
-    lv_obj_set_size(r, SP_RING_SIZE, SP_RING_SIZE);
-    lv_obj_center(r);
-    lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(r, SP_RING_WIDTH, 0);
-    lv_obj_set_style_border_color(r, color, 0);
-    lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    return r;
+    return is_v1(id) ? TH_AP1 : TH_AP2;
+}
+
+// Volume in the centre, "--" without hardware volume. Only on change, a new text redraws.
+static void hero_set(struct tile *t, int v)
+{
+    char text[12];
+
+    if (v < 0)
+        snprintf(text, sizeof(text), "--");
+    else
+        snprintf(text, sizeof(text), "%d", v);
+    if (strcmp(lv_label_get_text(t->vol_lbl), text))
+        lv_label_set_text(t->vol_lbl, text);
+    if (lv_obj_has_flag(t->pct, LV_OBJ_FLAG_HIDDEN) != (v < 0))
+        lv_obj_set_flag(t->pct, LV_OBJ_FLAG_HIDDEN, v < 0);
 }
 
 static void volume_refresh(struct tile *t)
 {
     int v;
-
     // Don't fight the finger while the ramp is dragged
     if (lv_obj_has_state(t->vol, LV_STATE_PRESSED))
         return;
     v = volume_get(&t->dev);
     if (v < 0) {
         lv_obj_add_state(t->vol, LV_STATE_DISABLED);
-        lv_label_set_text(t->vol_lbl, "");
+        hero_set(t, v);
         return;
     }
     lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
     lv_arc_set_value(t->vol, v);
-    lv_label_set_text_fmt(t->vol_lbl, "%d%%", v);
+    hero_set(t, v);
+}
+
+// Showing a shown object still redraws it, the poll only changes what changed
+static void hidden_sync(lv_obj_t *obj, bool hidden)
+{
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) != hidden)
+        lv_obj_set_flag(obj, LV_OBJ_FLAG_HIDDEN, hidden);
+}
+
+static void style_sync(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t sel, lv_color_t c)
+{
+    lv_style_value_t v = lv_obj_get_style_prop(obj, sel, prop);
+
+    if (!lv_color_eq(v.color, c))
+        lv_obj_set_local_style_prop(obj, prop, (lv_style_value_t){ .color = c }, sel);
+}
+
+// Who streams
+static void conn_text(const struct tile *t, char *text, size_t n)
+{
+    if (t->dev.clients > 1)
+        snprintf(text, n, LV_SYMBOL_AUDIO "  %d streaming", t->dev.clients);
+    else
+        snprintf(text, n, LV_SYMBOL_AUDIO "  Streaming");
+}
+
+static void thumb_x_cb(void *obj, int32_t v)
+{
+    lv_obj_set_x(obj, v);
+}
+
+static int32_t thumb_x(int pos)
+{
+    return pos ? SP_SEG_W - 3 - SP_SEG_HALF_W : 3;
+}
+
+// Slide the highlight to a segment, jump on the first placement
+static void thumb_move(struct tile *t, int pos)
+{
+    lv_anim_t a;
+
+    if (t->thumb_pos == pos)
+        return;
+    lv_anim_delete(t->thumb, thumb_x_cb);
+    if (t->thumb_pos < 0) {
+        lv_obj_set_x(t->thumb, thumb_x(pos));
+        t->thumb_pos = pos;
+        return;
+    }
+    t->thumb_pos = pos;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, t->thumb);
+    lv_anim_set_exec_cb(&a, thumb_x_cb);
+    lv_anim_set_values(&a, lv_obj_get_x(t->thumb), thumb_x(pos));
+    lv_anim_set_duration(&a, SP_THUMB_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);
 }
 
 static void tile_refresh(struct tile *t)
 {
     const char *busy = airplay_busy();
-    bool v1 = !strcmp(airplay_get(t->dev.id), "v1");
-    lv_palette_t p = v1 ? LV_PALETTE_ORANGE : LV_PALETTE_CYAN;
+    bool v1 = is_v1(t->dev.id);
+    bool mine = busy && !strcmp(busy, t->dev.id);
+    lv_color_t accent = lv_color_hex(accent_of(t->dev.id));
+    char text[sizeof(t->conn_text)];
 
-    lv_obj_set_style_arc_color(t->vol, lv_palette_main(p), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(t->vol, lv_palette_main(p), LV_PART_KNOB);
-    lv_obj_set_style_bg_color(t->btn, lv_palette_darken(p, 2), 0);
+    style_sync(t->vol, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, accent);
     // Someone streams to this device over AirPlay
-    lv_obj_set_flag(t->conn, LV_OBJ_FLAG_HIDDEN, t->dev.clients <= 0);
-    if (t->dev.clients > 1)
-        lv_label_set_text_fmt(t->conn, LV_SYMBOL_AUDIO " %d connected", t->dev.clients);
-    else if (t->dev.clients == 1)
-        lv_label_set_text(t->conn, LV_SYMBOL_AUDIO " Connected");
-    if (busy && !strcmp(busy, t->dev.id))
-        lv_label_set_text(t->lbl, "Switching...");
-    else
-        lv_label_set_text(t->lbl, v1 ? "AirPlay classic" : "AirPlay 2");
+    hidden_sync(t->conn, t->dev.clients <= 0);
+    conn_text(t, text, sizeof(text));
+    if (strcmp(text, t->conn_text)) {
+        snprintf(t->conn_text, sizeof(t->conn_text), "%s", text);
+        th_chip_set(t->conn, text, TH_SUCCESS);
+    }
+    // The accent thumb under the active segment, dark text on it
+    thumb_move(t, v1 ? 1 : 0);
+    style_sync(t->thumb, LV_STYLE_BG_COLOR, 0, accent);
+    hidden_sync(t->thumb, mine);
+    for (int i = 0; i < 2; i++) {
+        bool on = (i == 1) == v1;
+
+        hidden_sync(t->seg[i], mine);
+        style_sync(lv_obj_get_child(t->seg[i], 0), LV_STYLE_TEXT_COLOR, 0,
+                   lv_color_hex(on ? TH_ON_ACCENT : TH_TEXT_2));
+    }
+    hidden_sync(t->lbl, !mine);
+    // "Switching..." in the colour of the version it goes to
+    style_sync(t->lbl, LV_STYLE_TEXT_COLOR, 0, lv_color_hex(mine ? TH_WARNING : TH_TEXT));
     // One switch at a time
     if (busy)
         lv_obj_add_state(t->btn, LV_STATE_DISABLED);
@@ -155,14 +232,14 @@ static void on_volume(lv_event_t *e)
     int v = lv_arc_get_value(t->vol);
 
     if (volume_set(&t->dev, v) == 0)
-        lv_label_set_text_fmt(t->vol_lbl, "%d%%", v);
+        hero_set(t, v);
 }
 
 static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
 {
     lv_obj_t *a = lv_arc_create(parent);
 
-    lv_obj_set_size(a, SP_VOL_SIZE, SP_VOL_SIZE);
+    lv_obj_set_size(a, TH_RING_D, TH_RING_D);
     lv_obj_center(a);
     lv_arc_set_rotation(a, 135);
     lv_arc_set_bg_angles(a, 0, 270);
@@ -173,8 +250,13 @@ static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
     lv_obj_remove_flag(a, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_MAIN);
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(a, lv_color_hex(SP_COLOR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_pad_all(a, 2, LV_PART_KNOB);
+    lv_obj_set_style_arc_color(a, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
+    // White knob, visible on every accent
+    lv_obj_set_style_bg_color(a, lv_color_hex(TH_TEXT), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(a, 1, LV_PART_KNOB);
+    // The knob grows under the finger: it is the only sign the drag was taken
+    lv_obj_set_style_pad_all(a, 5, LV_PART_KNOB | LV_STATE_PRESSED);
+    lv_obj_set_style_shadow_width(a, 0, LV_PART_KNOB);
     // Greyed out when the device has no hardware volume
     lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR | LV_STATE_DISABLED);
     lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);
@@ -187,8 +269,13 @@ static void on_switch(lv_event_t *e)
     struct tile *t = lv_event_get_user_data(e);
     const char *next = strcmp(airplay_get(t->dev.id), "v1") ? "v1" : "v2";
 
-    if (airplay_set(t->dev.id, next) != 0)
+    if (airplay_set(t->dev.id, next) != 0) {
         LV_LOG_WARN("couldn't switch %s to %s", t->dev.id, next);
+        th_toast(LV_SYMBOL_CLOSE, "Couldn't switch", TH_DANGER);
+    } else {
+        th_toast(LV_SYMBOL_REFRESH, strcmp(next, "v1") ? "To AirPlay 2..." : "To classic...",
+                 strcmp(next, "v1") ? TH_AP2 : TH_AP1);
+    }
     for (int i = 0; i < ntiles; i++)
         tile_refresh(&tiles[i]);
 }
@@ -199,41 +286,76 @@ static void on_long_press(lv_event_t *e)
     ui_long_hold();
 }
 
+static lv_obj_t *segment_create(lv_obj_t *btn, int i)
+{
+    lv_obj_t *h = lv_obj_create(btn);
+
+    lv_obj_remove_style_all(h);
+    lv_obj_set_size(h, SP_SEG_HALF_W, SP_SEG_HALF_H);
+    lv_obj_align(h, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, i ? -3 : 3, 0);
+    lv_obj_set_style_radius(h, LV_RADIUS_CIRCLE, 0);
+    lv_obj_remove_flag(h, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    th_label(h, i ? "Classic" : "AirPlay 2", TH_FONT_CAPTION, TH_TEXT_2, 0, 0);
+    return h;
+}
+
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
+    lv_obj_t *hero, *name;
+
+    t->conn_text[0] = '\0';
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
     t->vol = volume_create(tile, t);
-    t->vol_lbl = label_create(tile, "", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 70);
-    label_create(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
-                 lv_color_hex(SP_COLOR_TEXT_DIM), SP_FONT_BIG, -58);
+    th_name(t->vol, "volume");
+    // Where the sound goes
+    th_name(th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH "  Bluetooth" : LV_SYMBOL_USB "  USB",
+                    t->dev.bt ? TH_BT : TH_USB, false, 0, SP_CHIP_Y),
+            "transport");
 
-    lv_obj_t *name = label_create(tile, t->dev.name, lv_color_white(), SP_FONT_BIG, -20);
+    name = th_label(tile, t->dev.name, TH_FONT_TITLE, TH_TEXT, 0, SP_NAME_Y);
     lv_obj_set_width(name, SP_NAME_W);
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    // Between the name and the AirPlay button
-    t->conn = label_create(tile, "", lv_color_hex(SP_COLOR_CONN), LV_FONT_DEFAULT, 4);
 
-    t->btn = lv_button_create(tile);
-    lv_obj_set_size(t->btn, SP_BTN_W, SP_BTN_H);
-    lv_obj_align(t->btn, LV_ALIGN_CENTER, 0, 35);
-    lv_obj_set_style_radius(t->btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(t->btn, lv_color_hex(SP_COLOR_TRACK), LV_STATE_DISABLED);
-    lv_obj_add_event_cb(t->btn, on_switch, LV_EVENT_CLICKED, t);
+    // Volume value with a smaller "%" on its baseline, centred together
+    hero = lv_obj_create(tile);
+    lv_obj_remove_style_all(hero);
+    lv_obj_set_size(hero, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hero, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_column(hero, 2, 0);
+    lv_obj_remove_flag(hero, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(hero, LV_ALIGN_CENTER, 0, SP_HERO_Y);
+    t->vol_lbl = th_label(hero, "", TH_FONT_HERO, TH_TEXT, 0, 0);
+    th_name(t->vol_lbl, "volume-value");
+    t->pct = th_label(hero, "%", TH_FONT_LABEL, TH_TEXT_3, 0, 0);
+    lv_obj_set_style_translate_y(t->pct, -6, 0);
 
-    t->lbl = lv_label_create(t->btn);
-    lv_obj_set_style_text_color(t->lbl, lv_color_white(), 0);
-    lv_obj_center(t->lbl);
+    t->conn = th_chip(tile, "", TH_SUCCESS, false, 0, SP_CONN_Y);
+    th_name(t->conn, "streaming");
+
+    t->btn = th_pill(tile, "Switching...", SP_SEG_W, SP_SEG_H, 0, SP_SEG_Y, lv_color_hex(TH_SURFACE), TH_TEXT,
+                     on_switch, t);
+    th_name(t->btn, "airplay-switch");
+    t->lbl = lv_obj_get_child(t->btn, 0);
+    lv_obj_set_style_text_font(t->lbl, TH_FONT_CAPTION, 0);
+    t->seg[0] = segment_create(t->btn, 0);
+    t->seg[1] = segment_create(t->btn, 1);
     tile_refresh(t);
     volume_refresh(t);
 }
 
 static void empty_tile_create(lv_obj_t *tile)
 {
+    lv_obj_t *r;
+
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
-    ring_create(tile, lv_color_hex(SP_COLOR_TRACK));
-    label_create(tile, "Seamless Point", lv_color_white(), SP_FONT_BIG, -12);
-    label_create(tile, "No devices", lv_color_hex(SP_COLOR_TEXT_DIM), LV_FONT_DEFAULT, 20);
-    label_create(tile, "Hold to go back", lv_color_hex(0x5a6470), LV_FONT_DEFAULT, 48);
+    r = th_ring(tile, SP_VOL_WIDTH, TH_SURFACE, TH_SURFACE);
+    lv_arc_set_rotation(r, 135);
+    lv_arc_set_bg_angles(r, 0, 270);
+    lv_obj_set_style_arc_opa(r, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    th_label(tile, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, -12);
+    th_label(tile, "No devices", TH_FONT_BODY, TH_TEXT_2, 0, 16);
+    th_label(tile, "Hold to go back", TH_FONT_CAPTION, TH_TEXT_3, 0, 42);
 }
 
 static int active_index(void)
@@ -244,18 +366,32 @@ static int active_index(void)
 
 static void dots_update(void)
 {
+    static int last_n = -1, last_act = -1;
+    static uint32_t last_accent;
     int n = ntiles > 1 ? ntiles : 0;
     int act = active_index();
-    int32_t x0 = -((n - 1) * (SP_DOT + SP_DOT_GAP)) / 2;
+    uint32_t accent = act < ntiles ? accent_of(tiles[act].dev.id) : TH_AP2;
+    // The active dot is a wider pill in its device's accent
+    int32_t x = -((n - 1) * (SP_DOT + SP_DOT_GAP) + SP_DOT_ACTIVE) / 2;
 
+    // Called on every poll, the accent follows a finished switch
+    if (n == last_n && act == last_act && accent == last_accent)
+        return;
+    last_n = n;
+    last_act = act;
+    last_accent = accent;
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+        int32_t w = i == act ? SP_DOT_ACTIVE : SP_DOT;
+
         if (i >= n) {
             lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(dots[i], LV_ALIGN_CENTER, x0 + i * (SP_DOT + SP_DOT_GAP), SP_DOTS_Y);
-        lv_obj_set_style_bg_color(dots[i], i == act ? lv_color_white() : lv_color_hex(SP_COLOR_TRACK), 0);
+        lv_obj_set_width(dots[i], w);
+        lv_obj_align(dots[i], LV_ALIGN_CENTER, x + w / 2, SP_DOTS_Y);
+        lv_obj_set_style_bg_color(dots[i], lv_color_hex(i == act ? accent : TH_OUTLINE), 0);
+        x += w + SP_DOT_GAP;
     }
 }
 
@@ -408,6 +544,24 @@ static void timeout_show(void)
         home_cover_show(true);
 }
 
+// A switch that just finished: its receiver is up again
+static void switch_track(void)
+{
+    const char *busy = airplay_busy();
+
+    if (busy) {
+        id_copy(switching_id, busy);
+        return;
+    }
+    if (!switching_id[0])
+        return;
+    if (is_v1(switching_id))
+        th_toast(LV_SYMBOL_OK, "Classic ready", TH_AP1);
+    else
+        th_toast(LV_SYMBOL_OK, "AirPlay 2 ready", TH_AP2);
+    switching_id[0] = '\0';
+}
+
 static void poll_cb(lv_timer_t *timer)
 {
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
@@ -458,11 +612,13 @@ static void poll_cb(lv_timer_t *timer)
     } else {
         timed_out = false;
     }
+    switch_track();
     // Also picks up AirPlay switches from the CLI and volume changes from clients
     for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);
         volume_refresh(&tiles[i]);
     }
+    dots_update();
 }
 
 void ui_long_hold(void)
@@ -498,7 +654,8 @@ void ui_create(lv_obj_t *scr)
 {
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
 
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    th_init();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 

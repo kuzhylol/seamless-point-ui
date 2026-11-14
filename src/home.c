@@ -2,6 +2,7 @@
 
 #include <netinet/in.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,48 +15,39 @@
 #include "font.h"
 #include "meta.h"
 #include "net.h"
+#include "theme.h"
 #include "ui.h"
 
-#if LV_FONT_MONTSERRAT_24
-#define HOME_FONT_BIG (&lv_font_montserrat_24)
-#else
-#define HOME_FONT_BIG LV_FONT_DEFAULT
-#endif
-
-// Brand colours from the logo
-#define HOME_COLOR_BG 0x10151c
-#define HOME_COLOR_LOGO 0xa3a3a3
-#define HOME_COLOR_DIM 0x6b7480
-#define HOME_COLOR_BTN 0x1f2731
 #define HOME_IFNAME "eth0"
 #define HOME_POLL_MS 1000
 // Metadata pipes are drained this often so shairport-sync never waits on them
 #define HOME_META_MS 100
 
-// Now playing view, top to bottom: cover, progress bar, title, artist, controls.
-// Every part stays inside the 240 px circle.
+// Now playing view, top to bottom: cover with previous and next beside it, title, artist,
+// progress bar with the times under it, play. Every part stays inside the 240 px circle.
 #define NOW_COVER_BOX 112
-#define NOW_COVER_Y (-32)
+#define NOW_COVER_Y (-38)
 #define NOW_COVER_RADIUS 12
-// 12 px below the cover's bottom edge (y 24)
-#define NOW_BAR_Y 38
-#define NOW_BAR_W 150
+#define NOW_TITLE_Y 30
+#define NOW_ARTIST_Y 47
+#define NOW_BAR_Y 64
+#define NOW_BAR_W 140
 #define NOW_BAR_H 4
 #define NOW_BAR_MAX 1000
-#define NOW_TITLE_Y 52
-#define NOW_ARTIST_Y 68
-// Round buttons: the outer ones end 119 px from the centre
-#define NOW_CTRL_Y 95
+// Elapsed under the bar's left end, remaining under its right end
+#define NOW_TIME_Y 80
 // New track text waits this long for its cover, the art is only resent when it changes
 #define NOW_TEXT_WAIT_MS 2000
-#define NOW_CTRL_DX 44
-#define NOW_CTRL_SIZE 28
-#define NOW_PLAY_SIZE 34
-// Extra touch margin, the control gaps are 13 px
-#define NOW_CTRL_PAD 6
+// Previous and next beside the cover, 8 px extra touch margin: 52 px targets
+#define NOW_SIDE_DX 82
+#define NOW_SIDE_SIZE 36
+#define NOW_SIDE_PAD 8
+// Filled play at the bottom, ends 116 px from the centre
+#define NOW_PLAY_Y 92
+#define NOW_PLAY_SIZE 48
 
 // Idle content, moved up so the Bluetooth pill sits fully inside the circle
-#define IDLE_NAME_Y (-4)
+#define IDLE_NAME_Y (-6)
 #define IDLE_IP_Y 20
 #define IDLE_DEVICES_Y 46
 #define IDLE_BT_Y 86
@@ -76,6 +68,8 @@ static lv_obj_t *content;
 static lv_obj_t *now_view;
 static lv_obj_t *cover_img;
 static lv_obj_t *bar;
+static lv_obj_t *elapsed_lbl;
+static lv_obj_t *remain_lbl;
 static lv_obj_t *title_lbl;
 static lv_obj_t *artist_lbl;
 static lv_obj_t *ctrl_row[3];
@@ -106,7 +100,7 @@ static void ring_create(int32_t size, int32_t width, int32_t gap)
     lv_arc_set_bg_angles(a, 90 + gap / 2, 90 - gap / 2);
     lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(a, lv_color_hex(HOME_COLOR_LOGO), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(a, lv_color_hex(TH_TEXT_2), LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
     lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
     lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
@@ -125,7 +119,7 @@ static void mark_create(void)
     lv_obj_align(dot, LV_ALIGN_CENTER, 0, MARK_Y);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(dot, 5, 0);
-    lv_obj_set_style_border_color(dot, lv_color_hex(HOME_COLOR_LOGO), 0);
+    lv_obj_set_style_border_color(dot, lv_color_hex(TH_TEXT_2), 0);
 
     // From the centre ring down through both gaps
     lv_obj_remove_style_all(stem);
@@ -133,18 +127,7 @@ static void mark_create(void)
     lv_obj_align(stem, LV_ALIGN_TOP_MID, 0, 120 + MARK_Y + MARK_DOT / 2 - 1);
     lv_obj_set_style_radius(stem, 3, 0);
     lv_obj_set_style_bg_opa(stem, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(stem, lv_color_hex(HOME_COLOR_LOGO), 0);
-}
-
-static lv_obj_t *label_at(const char *text, lv_color_t color, const lv_font_t *font, int32_t y)
-{
-    lv_obj_t *l = lv_label_create(content);
-
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_color(l, color, 0);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
-    return l;
+    lv_obj_set_style_bg_color(stem, lv_color_hex(TH_TEXT_2), 0);
 }
 
 static void refresh(void)
@@ -206,20 +189,43 @@ static void label_sync(lv_obj_t *l, const char *text)
         lv_label_set_text(l, text);
 }
 
+// m:ss, h:mm:ss from an hour
+static void time_fmt(char *out, size_t n, const char *sign, int s)
+{
+    if (s < 0)
+        s = 0;
+    if (s >= 3600)
+        snprintf(out, n, "%s%d:%02d:%02d", sign, s / 3600, s / 60 % 60, s % 60);
+    else
+        snprintf(out, n, "%s%d:%02d", sign, s / 60, s % 60);
+}
+
 static void now_update(void)
 {
     const struct meta_now *n = meta_now();
     const char *sym;
+    bool timed;
     int32_t v = 0;
+    char el[16] = "", rem[16] = "";
 
     if (!n)
         return;
-    // No bar until the source tells the position and length
-    lv_obj_set_flag(bar, LV_OBJ_FLAG_HIDDEN, !n->has_elapsed || n->duration <= 0);
-    if (n->has_elapsed && n->duration > 0)
-        v = (int32_t)(meta_position(n) / n->duration * NOW_BAR_MAX);
+    // No bar and no times until the source tells the position and length
+    timed = n->has_elapsed && n->duration > 0;
+    lv_obj_set_flag(bar, LV_OBJ_FLAG_HIDDEN, !timed);
+    if (timed) {
+        double pos = meta_position(n);
+
+        if (pos > n->duration)
+            pos = n->duration;
+        v = (int32_t)(pos / n->duration * NOW_BAR_MAX);
+        time_fmt(el, sizeof(el), "", (int)pos);
+        time_fmt(rem, sizeof(rem), "-", (int)(n->duration + 0.5) - (int)pos);
+    }
     if (lv_bar_get_value(bar) != v)
         lv_bar_set_value(bar, v, LV_ANIM_OFF);
+    label_sync(elapsed_lbl, el);
+    label_sync(remain_lbl, rem);
     // A new cover first, then its text
     if (strcmp(lv_label_get_text(title_lbl), n->title) || strcmp(lv_label_get_text(artist_lbl), n->artist)) {
         if (!text_waiting) {
@@ -298,23 +304,6 @@ static void on_hold(lv_event_t *e)
     ui_long_hold();
 }
 
-static lv_obj_t *pill(int32_t w, int32_t h, int32_t y, lv_event_cb_t cb, lv_obj_t **lbl)
-{
-    lv_obj_t *b = lv_button_create(content);
-
-    lv_obj_set_size(b, w, h);
-    lv_obj_align(b, LV_ALIGN_CENTER, 0, y);
-    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(HOME_COLOR_BTN), 0);
-    lv_obj_set_style_shadow_width(b, 0, 0);
-    lv_obj_set_ext_click_area(b, IDLE_PILL_PAD);
-    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    *lbl = lv_label_create(b);
-    lv_obj_set_style_text_color(*lbl, lv_color_hex(HOME_COLOR_LOGO), 0);
-    lv_obj_center(*lbl);
-    return b;
-}
-
 static lv_obj_t *now_label(int32_t y, int32_t w, lv_color_t color)
 {
     lv_obj_t *l = lv_label_create(now_view);
@@ -325,39 +314,39 @@ static lv_obj_t *now_label(int32_t y, int32_t w, lv_color_t color)
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(l, color, 0);
     // Song text comes in any language
-    lv_obj_set_style_text_font(l, font_text(), 0);
+    lv_obj_set_style_text_font(l, TH_FONT_SONG, 0);
     lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
     lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
     return l;
 }
 
-static lv_obj_t *ctrl_create(int32_t x, int32_t size, const char *sym, const char *cmd)
+static lv_obj_t *ctrl_create(int32_t x, int32_t y, int32_t size, lv_color_t bg, uint32_t fg, const char *sym,
+                             const char *cmd)
 {
-    lv_obj_t *b = lv_button_create(now_view);
-    lv_obj_t *l = lv_label_create(b);
+    lv_obj_t *b = th_pill(now_view, sym, size, size, x, y, bg, fg, on_remote, (void *)cmd);
 
-    lv_obj_set_size(b, size, size);
-    lv_obj_align(b, LV_ALIGN_CENTER, x, NOW_CTRL_Y);
-    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(HOME_COLOR_BTN), 0);
-    lv_obj_set_style_shadow_width(b, 0, 0);
-    lv_obj_set_style_pad_all(b, 0, 0);
-    lv_obj_set_ext_click_area(b, NOW_CTRL_PAD);
-    lv_obj_add_event_cb(b, on_remote, LV_EVENT_CLICKED, (void *)cmd);
     lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(l, sym);
-    lv_obj_set_style_text_color(l, lv_color_hex(HOME_COLOR_LOGO), 0);
-    lv_obj_center(l);
     return b;
+}
+
+static lv_obj_t *time_label(int32_t x, lv_align_t align)
+{
+    lv_obj_t *l = th_label(now_view, "", TH_FONT_CAPTION, TH_TEXT_2, 0, 0);
+
+    lv_obj_align(l, align, x, NOW_TIME_Y);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    return l;
 }
 
 static void now_create(void)
 {
+    lv_color_t side;
+
     // Over every screen, opaque, takes the presses: a tap closes it, a hold is a long hold
     now_view = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(now_view);
     lv_obj_set_size(now_view, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_color(now_view, lv_color_hex(HOME_COLOR_BG), 0);
+    lv_obj_set_style_bg_color(now_view, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(now_view, LV_OPA_COVER, 0);
     lv_obj_remove_flag(now_view, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(now_view, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
@@ -373,34 +362,47 @@ static void now_create(void)
     lv_obj_set_style_radius(cover_img, NOW_COVER_RADIUS, 0);
     lv_obj_set_style_clip_corner(cover_img, true, 0);
 
-    // Track progress right under the cover
+    // Track progress under the text
     bar = lv_bar_create(now_view);
     lv_obj_set_size(bar, NOW_BAR_W, NOW_BAR_H);
     lv_obj_align(bar, LV_ALIGN_CENTER, 0, NOW_BAR_Y);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
     lv_bar_set_range(bar, 0, NOW_BAR_MAX);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(HOME_COLOR_BTN), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(HOME_COLOR_LOGO), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(TH_PRIMARY), LV_PART_INDICATOR);
     lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+    // Ends level with the bar's ends
+    elapsed_lbl = time_label(120 - NOW_BAR_W / 2, LV_ALIGN_LEFT_MID);
+    remain_lbl = time_label(-(120 - NOW_BAR_W / 2), LV_ALIGN_RIGHT_MID);
+    th_name(elapsed_lbl, "elapsed");
+    th_name(remain_lbl, "remaining");
 
-    title_lbl = now_label(NOW_TITLE_Y, 170, lv_color_white());
-    artist_lbl = now_label(NOW_ARTIST_Y, 150, lv_color_hex(HOME_COLOR_DIM));
+    title_lbl = now_label(NOW_TITLE_Y, 170, lv_color_hex(TH_TEXT));
+    artist_lbl = now_label(NOW_ARTIST_Y, 150, lv_color_hex(TH_TEXT_2));
 
     // DACP remote control, shown when the source advertises it
-    ctrl_row[0] = ctrl_create(-NOW_CTRL_DX, NOW_CTRL_SIZE, LV_SYMBOL_PREV, "previtem");
-    ctrl_row[1] = ctrl_create(0, NOW_PLAY_SIZE, LV_SYMBOL_PAUSE, "playpause");
-    ctrl_row[2] = ctrl_create(NOW_CTRL_DX, NOW_CTRL_SIZE, LV_SYMBOL_NEXT, "nextitem");
+    side = lv_color_mix(lv_color_white(), lv_color_hex(TH_BG), LV_OPA_10);
+    ctrl_row[0] = ctrl_create(-NOW_SIDE_DX, NOW_COVER_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_PREV, "previtem");
+    ctrl_row[1] = ctrl_create(0, NOW_PLAY_Y, NOW_PLAY_SIZE, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, LV_SYMBOL_PAUSE,
+                              "playpause");
+    ctrl_row[2] = ctrl_create(NOW_SIDE_DX, NOW_COVER_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_NEXT, "nextitem");
+    lv_obj_set_ext_click_area(ctrl_row[0], NOW_SIDE_PAD);
+    lv_obj_set_ext_click_area(ctrl_row[2], NOW_SIDE_PAD);
     play_lbl = lv_obj_get_child(ctrl_row[1], 0);
+    lv_obj_set_style_text_font(play_lbl, TH_FONT_LABEL, 0);
+    th_name(ctrl_row[0], "prev");
+    th_name(ctrl_row[1], "play");
+    th_name(ctrl_row[2], "next");
 }
 
 void home_init(lv_obj_t *pager)
 {
-    lv_obj_t *bt_lbl;
+    lv_obj_t *b;
 
     pager_scr = pager;
     scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(HOME_COLOR_BG), 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -414,13 +416,18 @@ void home_init(lv_obj_t *pager)
     now_create();
 
     mark_create();
-    label_at("Seamless Point", lv_color_hex(HOME_COLOR_LOGO), HOME_FONT_BIG, IDLE_NAME_Y);
-    ip_lbl = label_at("", lv_color_hex(HOME_COLOR_DIM), LV_FONT_DEFAULT, IDLE_IP_Y);
+    th_label(content, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, IDLE_NAME_Y);
+    ip_lbl = th_label(content, "", TH_FONT_BODY, TH_TEXT_2, 0, IDLE_IP_Y);
 
-    // Both buttons stay inside the circle at their height
-    pill(124, 30, IDLE_DEVICES_Y, on_devices, &btn_lbl);
-    pill(124, 32, IDLE_BT_Y, on_bluetooth, &bt_lbl);
-    lv_label_set_text(bt_lbl, LV_SYMBOL_BLUETOOTH " Bluetooth");
+    // Both buttons stay inside the circle at their height, the margins must not overlap
+    b = th_pill(content, "", 124, 30, 0, IDLE_DEVICES_Y, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_devices, NULL);
+    lv_obj_set_ext_click_area(b, IDLE_PILL_PAD);
+    th_name(b, "devices");
+    btn_lbl = lv_obj_get_child(b, 0);
+    b = th_pill(content, LV_SYMBOL_BLUETOOTH " Bluetooth", 124, 32, 0, IDLE_BT_Y, lv_color_hex(TH_SURFACE_HI),
+                TH_TEXT, on_bluetooth, NULL);
+    lv_obj_set_ext_click_area(b, IDLE_PILL_PAD);
+    th_name(b, "bluetooth");
     // Long press anywhere also opens Bluetooth
     lv_obj_add_event_cb(scr, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 

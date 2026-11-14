@@ -47,6 +47,11 @@
 // in a row still need this gap, the controller may report a hold LVGL never saw.
 #define SP_HOLD_DEBOUNCE_MS 1200
 #define SP_HOLD_TAIL_MS 500
+// While dragging, the hardware gets at most one write per this: a BlueALSA write is a
+// D-Bus round trip, one per arc step made the knob lag. The last value always goes out.
+#define SP_VOL_WRITE_MS 50
+// After a drag the hardware may still report the old volume (AVRCP), don't jump back to it
+#define SP_VOL_SETTLE_MS 1500
 // The AirPlay control's highlight slides between its halves
 #define SP_THUMB_MS 200
 
@@ -66,6 +71,11 @@ struct tile {
     lv_obj_t *conn;
     // Chip text last set, the label's own text ends in dots when cut
     char conn_text[112];
+    // Volume not written yet (-1 none), when it was last written and last moved by a finger
+    int vol_pending;
+    uint32_t vol_write_at;
+    uint32_t vol_moved_at;
+    bool vol_moved;
 };
 
 static lv_obj_t *pager;
@@ -76,6 +86,7 @@ static int ntiles;
 static int pending;
 static lv_timer_t *poll_timer;
 static lv_timer_t *gesture_timer;
+static lv_timer_t *vol_timer;
 static uint32_t last_hold;
 static bool held;
 // AirPlay clients per device at the last poll, to see new connections
@@ -122,20 +133,30 @@ static void hero_set(struct tile *t, int v)
         lv_obj_set_flag(t->pct, LV_OBJ_FLAG_HIDDEN, v < 0);
 }
 
-static void volume_refresh(struct tile *t)
+// Hardware volume into the ramp. A change from elsewhere (the sender, the speaker's
+// buttons) eases the ramp there with anim, the number shows the new value at once.
+static void volume_refresh(struct tile *t, bool anim)
 {
     int v;
-    // Don't fight the finger while the ramp is dragged
-    if (lv_obj_has_state(t->vol, LV_STATE_PRESSED))
+
+    // Don't fight the finger while the ramp is dragged, nor its writes still on the way
+    if (lv_obj_has_state(t->vol, LV_STATE_PRESSED) || t->vol_pending >= 0)
         return;
+    if (t->vol_moved && lv_tick_elaps(t->vol_moved_at) < SP_VOL_SETTLE_MS)
+        return;
+    t->vol_moved = false;
     v = volume_get(&t->dev);
     if (v < 0) {
         lv_obj_add_state(t->vol, LV_STATE_DISABLED);
         hero_set(t, v);
         return;
     }
+    // A ramp that was greyed out has no position to ease from
+    if (lv_obj_has_state(t->vol, LV_STATE_DISABLED))
+        anim = false;
     lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
-    lv_arc_set_value(t->vol, v);
+    if (lv_arc_get_value(t->vol) != v)
+        th_arc_to(t->vol, v, anim);
     hero_set(t, v);
 }
 
@@ -250,14 +271,69 @@ static void tile_refresh(struct tile *t)
         lv_obj_remove_state(t->btn, LV_STATE_DISABLED);
 }
 
+static void volume_write(struct tile *t, int v)
+{
+    t->vol_pending = -1;
+    t->vol_write_at = lv_tick_get();
+    // A failed write shows: the next poll after the drag reads the real volume back
+    volume_set(&t->dev, v);
+}
+
+static void volume_flush(struct tile *t)
+{
+    if (t->vol_pending >= 0)
+        volume_write(t, t->vol_pending);
+}
+
+// The trailing value of a drag that paused or ended between two writes
+static void vol_timer_cb(lv_timer_t *timer)
+{
+    bool left = false;
+
+    for (int i = 0; i < ntiles; i++) {
+        if (tiles[i].vol_pending < 0)
+            continue;
+        if (lv_tick_elaps(tiles[i].vol_write_at) >= SP_VOL_WRITE_MS)
+            volume_flush(&tiles[i]);
+        else
+            left = true;
+    }
+    if (!left)
+        lv_timer_pause(timer);
+}
+
+// The number follows the finger at once, the hardware at most every SP_VOL_WRITE_MS
 static void on_volume(lv_event_t *e)
 {
     struct tile *t = lv_event_get_user_data(e);
     int v = lv_arc_get_value(t->vol);
 
-    if (volume_set(&t->dev, v) == 0)
-        hero_set(t, v);
+    t->vol_moved = true;
+    t->vol_moved_at = lv_tick_get();
+    hero_set(t, v);
+    if (lv_tick_elaps(t->vol_write_at) >= SP_VOL_WRITE_MS) {
+        volume_write(t, v);
+        return;
+    }
+    t->vol_pending = v;
+    lv_timer_resume(vol_timer);
 }
+
+static void on_volume_press(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        // Stop an easing from a remote change where the finger is
+        th_arc_to(t->vol, lv_arc_get_value(t->vol), false);
+        return;
+    }
+    // Released or lost: the value the finger left goes out now
+    volume_flush(t);
+    if (t->vol_moved)
+        t->vol_moved_at = lv_tick_get();
+}
+
 
 static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
 {
@@ -285,6 +361,9 @@ static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
     lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR | LV_STATE_DISABLED);
     lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);
     lv_obj_add_event_cb(a, on_volume, LV_EVENT_VALUE_CHANGED, t);
+    lv_obj_add_event_cb(a, on_volume_press, LV_EVENT_PRESSED, t);
+    lv_obj_add_event_cb(a, on_volume_press, LV_EVENT_RELEASED, t);
+    lv_obj_add_event_cb(a, on_volume_press, LV_EVENT_PRESS_LOST, t);
     return a;
 }
 
@@ -342,6 +421,10 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
 
     t->obj = tile;
     t->conn_text[0] = '\0';
+    // No write waiting, so the first poll reads the hardware and the first drag writes at once
+    t->vol_pending = -1;
+    t->vol_moved = false;
+    t->vol_write_at = lv_tick_get() - SP_VOL_WRITE_MS;
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_add_event_cb(tile, on_tile_tap, LV_EVENT_SHORT_CLICKED, t);
     t->vol = volume_create(tile, t);
@@ -385,7 +468,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->seg[0] = segment_create(t->btn, 0);
     t->seg[1] = segment_create(t->btn, 1);
     tile_refresh(t);
-    volume_refresh(t);
+    volume_refresh(t, false);
 }
 
 static void empty_tile_create(lv_obj_t *tile)
@@ -465,6 +548,9 @@ static void tiles_build(const struct airplay_dev *devs, int n)
     if (act >= 0 && act < ntiles)
         memcpy(keep, tiles[act].dev.id, sizeof(keep));
 
+    // A drag's last value still goes out, its tile is about to go
+    for (int i = 0; i < ntiles; i++)
+        volume_flush(&tiles[i]);
     lv_obj_clean(tv);
     volume_close_all();
     ntiles = n;
@@ -660,7 +746,7 @@ static void poll_cb(lv_timer_t *timer)
     // Also picks up AirPlay switches from the CLI and volume changes from clients
     for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);
-        volume_refresh(&tiles[i]);
+        volume_refresh(&tiles[i], true);
     }
     dots_update();
 }
@@ -720,6 +806,9 @@ void ui_create(lv_obj_t *scr)
         lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
     }
 
+    // Sends the trailing value of a volume drag, resumed by on_volume
+    vol_timer = lv_timer_create(vol_timer_cb, SP_VOL_WRITE_MS, NULL);
+    lv_timer_pause(vol_timer);
     tiles_build(devs, airplay_devices(devs, AIRPLAY_DEV_MAX));
     // Clients already connected at start are not new: seed them as settled
     for (nseen = 0; nseen < ntiles; nseen++) {
@@ -745,6 +834,10 @@ void ui_destroy(void)
     if (gesture_timer) {
         lv_timer_delete(gesture_timer);
         gesture_timer = NULL;
+    }
+    if (vol_timer) {
+        lv_timer_delete(vol_timer);
+        vol_timer = NULL;
     }
     dim_deinit();
     volume_close_all();

@@ -81,6 +81,8 @@ lv_obj_t *th_back(lv_obj_t *parent, lv_event_cb_t cb);
 void th_toast(const char *sym, const char *text, uint32_t accent);
 // A finger is on the touch screen now: lists and pages must not change under it
 bool th_touching(void);
+// Move an arc to v, eased over a quarter second with anim, replaces a running move
+void th_arc_to(lv_obj_t *arc, int32_t v, bool anim);
 // Icon of a kind of AirPlay sender
 const char *th_host_icon(enum meta_host kind);
 // Lookup name for tests and renders

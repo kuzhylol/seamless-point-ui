@@ -5,6 +5,7 @@
 // Release eases back, the press itself shows at once: a slow press-in feels like lag
 #define TH_ANIM_MS 160
 #define TH_PRESS_MS 60
+#define TH_ARC_ANIM_MS 250
 #define TH_TOAST_W 176
 #define TH_TOAST_H 34
 #define TH_TOAST_Y (-70)
@@ -237,6 +238,29 @@ bool th_touching(void)
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED)
             return true;
     return false;
+}
+
+static void arc_anim_cb(void *obj, int32_t v)
+{
+    lv_arc_set_value(obj, v);
+}
+
+void th_arc_to(lv_obj_t *arc, int32_t v, bool anim)
+{
+    lv_anim_t a;
+
+    lv_anim_delete(arc, arc_anim_cb);
+    if (!anim || lv_arc_get_value(arc) == v) {
+        lv_arc_set_value(arc, v);
+        return;
+    }
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, arc);
+    lv_anim_set_exec_cb(&a, arc_anim_cb);
+    lv_anim_set_values(&a, lv_arc_get_value(arc), v);
+    lv_anim_set_duration(&a, TH_ARC_ANIM_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
 }
 
 const char *th_host_icon(enum meta_host kind)

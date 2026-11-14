@@ -13,6 +13,7 @@
 #include "bt_ui.h"
 #include "cover.h"
 #include "font.h"
+#include "grad.h"
 #include "meta.h"
 #include "net.h"
 #include "theme.h"
@@ -177,12 +178,18 @@ static void cover_update(void)
     free(cover_px);
     cover_px = px;
     if (px) {
+        // The background glows in the cover's colour
+        const struct grad_spot glow = { 0, -60, 200, grad_cover_tint(px, w, h), 100 };
+        const lv_image_dsc_t *bg = grad_get(GRAD_NOW, &glow, 1);
+
         cover_dsc.header.w = (uint32_t)w;
         cover_dsc.header.h = (uint32_t)h;
         cover_dsc.header.stride = (uint32_t)w * 2;
         cover_dsc.data_size = (uint32_t)w * (uint32_t)h * 2;
         cover_dsc.data = px;
         lv_image_set_src(cover_img, &cover_dsc);
+        lv_obj_set_style_bg_image_src(now_view, bg, 0);
+        lv_obj_invalidate(now_view);
     }
 }
 
@@ -408,12 +415,15 @@ static void now_create(void)
 
 void home_init(lv_obj_t *pager)
 {
+    // Brand violet from the top left, AirPlay cyan from the bottom right
+    static const struct grad_spot idle_glow[] = { { -70, -80, 170, TH_PRIMARY, 18 }, { 80, 90, 150, TH_AP2, 10 } };
     lv_obj_t *b;
 
     pager_scr = pager;
     scr = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_image_src(scr, grad_get(GRAD_IDLE, idle_glow, 2), 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     // Idle content. Presses bubble to scr.

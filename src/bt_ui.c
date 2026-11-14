@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bt.h"
+#include "grad.h"
 #include "theme.h"
 
 #define BT_RING_WIDTH 6
@@ -572,11 +573,14 @@ static void poll_cb(lv_timer_t *t)
 
 void bt_ui_init(lv_obj_t *home)
 {
+    // Bluetooth blue rising from the bottom, clear of the grey hints at the top and the centre
+    static const struct grad_spot glow = { 0, 150, 170, TH_BT, 14 };
 
     home_scr = home;
     scr = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_image_src(scr, grad_get(GRAD_BT, &glow, 1), 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     timer = lv_timer_create(poll_cb, BT_POLL_MS, NULL);
 }

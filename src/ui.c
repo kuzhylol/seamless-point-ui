@@ -7,6 +7,7 @@
 #include "bt_ui.h"
 #include "dim.h"
 #include "gesture.h"
+#include "grad.h"
 #include "home.h"
 #include "meta.h"
 #include "theme.h"
@@ -51,6 +52,7 @@
 
 struct tile {
     struct airplay_dev dev;
+    lv_obj_t *obj;
     lv_obj_t *vol;
     lv_obj_t *vol_lbl;
     lv_obj_t *pct;
@@ -152,6 +154,18 @@ static void style_sync(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t 
         lv_obj_set_local_style_prop(obj, prop, (lv_style_value_t){ .color = c }, sel);
 }
 
+// Soft glow of the device's accent from the top, set again after an AirPlay switch.
+// It ends above the grey "%" in the centre.
+static void tile_bg(struct tile *t)
+{
+    uint32_t a = accent_of(t->dev.id);
+    const struct grad_spot spots[] = { { 0, -150, 140, a, 22 }, { 0, 160, 120, a, 10 } };
+    const lv_image_dsc_t *d = grad_get(is_v1(t->dev.id) ? GRAD_AP1 : GRAD_AP2, spots, 2);
+
+    if (d && lv_obj_get_style_bg_image_src(t->obj, 0) != d)
+        lv_obj_set_style_bg_image_src(t->obj, d, 0);
+}
+
 // Who streams: the sender's kind and name from the handshake, else just AirPlay
 static void conn_text(const struct tile *t, char *text, size_t n)
 {
@@ -207,6 +221,7 @@ static void tile_refresh(struct tile *t)
     char text[sizeof(t->conn_text)];
 
     style_sync(t->vol, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, accent);
+    tile_bg(t);
     // Someone streams to this device over AirPlay
     hidden_sync(t->conn, t->dev.clients <= 0);
     conn_text(t, text, sizeof(text));
@@ -325,6 +340,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
     lv_obj_t *hero, *name, *conn_lbl;
 
+    t->obj = tile;
     t->conn_text[0] = '\0';
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_add_event_cb(tile, on_tile_tap, LV_EVENT_SHORT_CLICKED, t);

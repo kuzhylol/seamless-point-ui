@@ -1,6 +1,7 @@
 // Platform modules the UI calls, without shairport-sync, ALSA, BlueZ or the touch device
 #include "stubs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,8 @@ bool stub_cover_on;
 unsigned stub_cover_serial;
 bool stub_gesture;
 bool stub_bt_working;
+int stub_selects;
+char stub_selected[32];
 
 static const uint8_t cover_bytes[16];
 static struct meta_now now = { .title = "Title", .artist = "Artist" };
@@ -95,6 +98,37 @@ const struct meta_now *meta_now(void)
     return stub_cover_on ? &now : NULL;
 }
 
+const struct meta_now *meta_device(const char *id)
+{
+    (void)id;
+    return NULL;
+}
+
+bool meta_select(const char *id)
+{
+    stub_selects++;
+    snprintf(stub_selected, sizeof(stub_selected), "%s", id);
+    return stub_cover_on;
+}
+
+enum meta_host meta_host_kind(const struct meta_now *n)
+{
+    (void)n;
+    return META_HOST_AIRPLAY;
+}
+
+const char *meta_host_type(enum meta_host k)
+{
+    (void)k;
+    return "AirPlay";
+}
+
+const char *meta_host_label(const struct meta_now *n)
+{
+    (void)n;
+    return "";
+}
+
 double meta_position(const struct meta_now *n)
 {
     (void)n;
@@ -127,6 +161,11 @@ bool net_ipv4(const char *ifname, char *out, size_t n)
 }
 
 const lv_font_t *font_text(void)
+{
+    return LV_FONT_DEFAULT;
+}
+
+const lv_font_t *font_small(void)
 {
     return LV_FONT_DEFAULT;
 }

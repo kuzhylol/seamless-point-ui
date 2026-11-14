@@ -89,6 +89,7 @@ if(SP_UI_TESTS)
     target_link_libraries(sp-ui-test PRIVATE ${LVGL_TARGET} m)
     add_test(NAME dim-overlay COMMAND sp-ui-test overlay)
     add_test(NAME dim-backlight COMMAND sp-ui-test backlight)
+    add_test(NAME tile-tap COMMAND sp-ui-test tap)
     # meta.c on real FIFOs fed with shairport-sync items, no LVGL
     add_executable(sp-meta-test tests/meta_test.c src/meta.c)
     target_include_directories(sp-meta-test PRIVATE src)

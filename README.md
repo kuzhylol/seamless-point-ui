@@ -83,12 +83,12 @@ The journal gets `seamless-point-ui: display dimmed` and `seamless-point-ui: dis
 The panel's backlight is on/off only, so the UI dims with a black overlay at 80% opacity.
 A PWM backlight in `/sys/class/backlight` is used instead once the device tree has one.
 
-Headless host tests of the dimming and the metadata sessions
+Headless host tests of the dimming, the tap to the cover and the metadata sessions
 (no ctest needed, the binaries are the tests):
 ```sh
 cmake -B build-test -DSP_UI_TESTS=ON
 cmake --build build-test -j
-./build-test/sp-ui-test overlay && ./build-test/sp-ui-test backlight
+./build-test/sp-ui-test overlay && ./build-test/sp-ui-test backlight && ./build-test/sp-ui-test tap
 ./build-test/sp-meta-test
 ```
 

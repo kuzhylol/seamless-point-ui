@@ -20,6 +20,8 @@
 #define SP_NAME_W 150
 #define SP_HERO_Y (-6)
 #define SP_CONN_Y 28
+// The sender's name in the streaming chip ends in dots, the chip stays inside r 100
+#define SP_CONN_TEXT_W 150
 // AirPlay version: one button, two segments, any tap toggles
 #define SP_SEG_W 128
 #define SP_SEG_H 34
@@ -39,8 +41,11 @@
 // A client counts once connected this many polls in a row: Apple devices open short
 // status connections to every AirPlay receiver they see
 #define SP_CLIENT_POLLS 4
-// One hold, two reports: LVGL's long press and the controller's gesture key
-#define SP_HOLD_DEBOUNCE_MS 2000
+// One hold, two reports: LVGL's long press and the controller's gesture key. Both belong
+// to one touch, a key that comes in shortly after the release too. Holds of two touches
+// in a row still need this gap, the controller may report a hold LVGL never saw.
+#define SP_HOLD_DEBOUNCE_MS 1200
+#define SP_HOLD_TAIL_MS 500
 // The AirPlay control's highlight slides between its halves
 #define SP_THUMB_MS 200
 
@@ -147,13 +152,17 @@ static void style_sync(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t 
         lv_obj_set_local_style_prop(obj, prop, (lv_style_value_t){ .color = c }, sel);
 }
 
-// Who streams
+// Who streams: the sender's kind and name from the handshake, else just AirPlay
 static void conn_text(const struct tile *t, char *text, size_t n)
 {
+    const struct meta_now *m = meta_device(t->dev.id);
+
     if (t->dev.clients > 1)
         snprintf(text, n, LV_SYMBOL_AUDIO "  %d streaming", t->dev.clients);
+    else if (m)
+        snprintf(text, n, "%s  %s", th_host_icon(meta_host_kind(m)), meta_host_label(m));
     else
-        snprintf(text, n, LV_SYMBOL_AUDIO "  Streaming");
+        snprintf(text, n, LV_SYMBOL_AUDIO "  AirPlay");
 }
 
 static void thumb_x_cb(void *obj, int32_t v)
@@ -286,6 +295,19 @@ static void on_long_press(lv_event_t *e)
     ui_long_hold();
 }
 
+// A tap on the tile's background shows this device's cover, without one it does nothing. The arc and the AirPlay control
+// take their own presses, a tileview scroll never clicks, a swipe off either end goes to idle.
+static void on_tile_tap(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+    lv_indev_t *in = lv_indev_active();
+
+    if (in && lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
+        return;
+    if (meta_select(t->dev.id))
+        home_cover_show(true);
+}
+
 static lv_obj_t *segment_create(lv_obj_t *btn, int i)
 {
     lv_obj_t *h = lv_obj_create(btn);
@@ -301,10 +323,11 @@ static lv_obj_t *segment_create(lv_obj_t *btn, int i)
 
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
-    lv_obj_t *hero, *name;
+    lv_obj_t *hero, *name, *conn_lbl;
 
     t->conn_text[0] = '\0';
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
+    lv_obj_add_event_cb(tile, on_tile_tap, LV_EVENT_SHORT_CLICKED, t);
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes
@@ -332,6 +355,11 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
 
     t->conn = th_chip(tile, "", TH_SUCCESS, false, 0, SP_CONN_Y);
     th_name(t->conn, "streaming");
+    // Sender names are UTF-8 ("Oleh’s iPhone"), one line
+    conn_lbl = lv_obj_get_child(t->conn, -1);
+    lv_obj_set_style_text_font(conn_lbl, font_small(), 0);
+    lv_obj_set_style_max_width(conn_lbl, SP_CONN_TEXT_W, 0);
+    lv_label_set_long_mode(conn_lbl, LV_LABEL_LONG_MODE_DOTS);
 
     t->btn = th_pill(tile, "Switching...", SP_SEG_W, SP_SEG_H, 0, SP_SEG_Y, lv_color_hex(TH_SURFACE), TH_TEXT,
                      on_switch, t);

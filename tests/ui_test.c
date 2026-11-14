@@ -1,5 +1,5 @@
 // Headless test of the dimming: the real ui.c, home.c and dim.c on a dummy 240x240 display
-// with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight
+// with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight|tap
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +21,9 @@
 // The pager's AirPlay version control, centre +64
 #define BTN_X 120
 #define BTN_Y 184
+// The tile's background, left of the volume value and inside the ring
+#define BG_X 70
+#define BG_Y 120
 
 static uint32_t now = 1000;
 static bool down;
@@ -148,6 +151,16 @@ static void swipe_left(void)
     run(100);
 }
 
+static void swipe_right(void)
+{
+    press(40, 120);
+    run(30);
+    for (px = 40; px < 200; px += 20)
+        run(20);
+    down = false;
+    run(100);
+}
+
 static void cover(bool on)
 {
     stub_cover_on = on;
@@ -242,14 +255,90 @@ static int test(void)
     return 0;
 }
 
+static int tile_clicks;
+
+static void count_click(lv_event_t *e)
+{
+    (void)e;
+    tile_clicks++;
+}
+
+static uint32_t tile_index(void)
+{
+    return lv_obj_get_index(lv_tileview_get_tile_active(tv));
+}
+
+// A single tap on a device tile's background shows that device's cover, nothing else does
+static int test_tap(void)
+{
+    int selects, toasts;
+
+    lv_screen_load(pager);
+    run(400);
+    CHECK(tile_index() == 0);
+    // a. Tap on the background: this device is picked and its cover shows
+    cover(true);
+    run(200);
+    CHECK(!home_cover_visible());
+    tap(BG_X, BG_Y);
+    CHECK(home_cover_visible());
+    CHECK(stub_selects == 1);
+    CHECK(!strcmp(stub_selected, "usb"));
+    // b. A tap on the cover closes it, the tile is under it again
+    tap(120, 120);
+    CHECK(!home_cover_visible());
+    CHECK(lv_screen_active() == pager);
+    CHECK(stub_selects == 1);
+    // c. The AirPlay control only switches
+    tap(BTN_X, BTN_Y);
+    CHECK(stub_switches == 1);
+    CHECK(stub_selects == 1);
+    CHECK(!home_cover_visible());
+    // d. A swipe to the next device scrolls, no click
+    swipe_left();
+    run(400);
+    CHECK(tile_index() == 1);
+    CHECK(stub_selects == 1);
+    CHECK(!home_cover_visible());
+    // e. A swipe off the first device: LVGL still clicks the tile on release, the gesture
+    // keeps it from picking the cover
+    lv_tileview_set_tile_by_index(tv, 0, 0, LV_ANIM_OFF);
+    run(200);
+    lv_obj_add_event_cb(lv_tileview_get_tile_active(tv), count_click, LV_EVENT_SHORT_CLICKED, NULL);
+    swipe_right();
+    run(400);
+    CHECK(tile_clicks == 1);
+    CHECK(stub_selects == 1);
+    CHECK(!home_cover_visible());
+    // f. Nothing playing: the tap does nothing, no toast
+    cover(false);
+    run(3000);
+    CHECK(lv_screen_active() == pager);
+    toasts = (int)lv_obj_get_child_count(lv_layer_top());
+    selects = stub_selects;
+    tap(BG_X, BG_Y);
+    CHECK(stub_selects == selects + 1);
+    CHECK(!home_cover_visible());
+    CHECK((int)lv_obj_get_child_count(lv_layer_top()) == toasts);
+    // A long hold on the background is still a long hold, no tap
+    selects = stub_selects;
+    press(BG_X, BG_Y);
+    run(1000);
+    down = false;
+    run(500);
+    CHECK(stub_selects == selects);
+    CHECK(home_active());
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     lv_display_t *disp;
     lv_indev_t *in;
     int rc;
 
-    if (argc != 2 || (strcmp(argv[1], "overlay") && strcmp(argv[1], "backlight"))) {
-        fprintf(stderr, "usage: %s overlay|backlight\n", argv[0]);
+    if (argc != 2 || (strcmp(argv[1], "overlay") && strcmp(argv[1], "backlight") && strcmp(argv[1], "tap"))) {
+        fprintf(stderr, "usage: %s overlay|backlight|tap\n", argv[0]);
         return 2;
     }
     backlight = !strcmp(argv[1], "backlight");
@@ -274,7 +363,7 @@ int main(int argc, char **argv)
     ui_create(pager);
     tv = lv_obj_get_child(pager, 0);
     overlay = lv_obj_get_child(lv_layer_sys(), 0);
-    rc = test();
+    rc = strcmp(argv[1], "tap") ? test() : test_tap();
     ui_destroy();
     if (!rc && backlight && brightness() != 255) {
         fprintf(stderr, "brightness not restored on exit\n");

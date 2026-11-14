@@ -239,6 +239,25 @@ bool th_touching(void)
     return false;
 }
 
+const char *th_host_icon(enum meta_host kind)
+{
+    switch (kind) {
+    case META_HOST_IPHONE:
+        return LV_SYMBOL_CALL;
+    case META_HOST_IPAD:
+        return LV_SYMBOL_IMAGE;
+    case META_HOST_MAC:
+    case META_HOST_PC:
+        return LV_SYMBOL_KEYBOARD;
+    case META_HOST_APPLE_TV:
+        return LV_SYMBOL_VIDEO;
+    case META_HOST_HOMEPOD:
+        return LV_SYMBOL_VOLUME_MAX;
+    default:
+        return LV_SYMBOL_AUDIO;
+    }
+}
+
 void th_name(lv_obj_t *obj, const char *name)
 {
 #if LV_USE_OBJ_NAME

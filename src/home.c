@@ -28,6 +28,9 @@
 #define NOW_COVER_BOX 112
 #define NOW_COVER_Y (-38)
 #define NOW_COVER_RADIUS 12
+// Sender above the cover, one 12 px line: its corners stay inside r 120
+#define NOW_HOST_Y (-103)
+#define NOW_HOST_W 88
 #define NOW_TITLE_Y 30
 #define NOW_ARTIST_Y 47
 #define NOW_BAR_Y 64
@@ -72,6 +75,8 @@ static lv_obj_t *elapsed_lbl;
 static lv_obj_t *remain_lbl;
 static lv_obj_t *title_lbl;
 static lv_obj_t *artist_lbl;
+static lv_obj_t *host_lbl;
+// Sender text last set, the label's own text ends in dots when cut
 static lv_obj_t *ctrl_row[3];
 static lv_obj_t *play_lbl;
 static lv_obj_t *ip_lbl;
@@ -379,6 +384,11 @@ static void now_create(void)
     th_name(remain_lbl, "remaining");
 
     title_lbl = now_label(NOW_TITLE_Y, 170, lv_color_hex(TH_TEXT));
+    host_lbl = th_label(now_view, "", font_small(), TH_TEXT_2, 0, NOW_HOST_Y);
+    lv_obj_set_size(host_lbl, NOW_HOST_W, lv_font_get_line_height(font_small()));
+    lv_label_set_long_mode(host_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_add_flag(host_lbl, LV_OBJ_FLAG_HIDDEN);
+    th_name(host_lbl, "sender");
     artist_lbl = now_label(NOW_ARTIST_Y, 150, lv_color_hex(TH_TEXT_2));
 
     // DACP remote control, shown when the source advertises it
@@ -460,6 +470,9 @@ void home_back(lv_dir_t swipe)
 void home_cover_show(bool on)
 {
     cover_on = on;
+    // A device just picked with meta_select() shows its own cover at once
+    if (on)
+        cover_update();
     view_update();
 }
 

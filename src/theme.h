@@ -5,6 +5,7 @@
 #include "lvgl.h"
 
 #include "font.h"
+#include "meta.h"
 
 // Palette, every value exact in RGB565 (R and B multiples of 8, G of 4)
 #define TH_BG 0x080C18         // every screen background
@@ -80,6 +81,8 @@ lv_obj_t *th_back(lv_obj_t *parent, lv_event_cb_t cb);
 void th_toast(const char *sym, const char *text, uint32_t accent);
 // A finger is on the touch screen now: lists and pages must not change under it
 bool th_touching(void);
+// Icon of a kind of AirPlay sender
+const char *th_host_icon(enum meta_host kind);
 // Lookup name for tests and renders
 void th_name(lv_obj_t *obj, const char *name);
 #endif /* SP_THEME_H */

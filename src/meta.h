@@ -16,7 +16,7 @@ struct meta_now {
     unsigned long at; // CLOCK_MONOTONIC ms of `elapsed`
     bool has_elapsed;
     bool paused;
-    bool remote;      // the source accepts DACP remote control
+    bool remote;      // a command reaches the sender: DACP (classic) or the AirPlay 2 command FIFO
     char host_name[64];  // sender's name ("Oleh's iPhone"), "" when unknown
     char host_model[32]; // AirPlay 2 model ("iPhone14,2"), "" when unknown
     char host_agent[96]; // classic user agent ("iTunes/12.12 (Macintosh; ...)"), "" when unknown
@@ -44,9 +44,14 @@ const char *meta_last_device(void);
 const struct meta_now *meta_now(void);
 // Now playing details of one device's session, NULL when it has none
 const struct meta_now *meta_device(const char *id);
+// Name of the sender connected to that device, kept across tracks and reconnects, "" when none
+const char *meta_sender(const char *id);
 // Show this device's cover and now playing instead of the automatic pick, until its
 // session ends or it stops. False and no change when it has no cover now.
 bool meta_select(const char *id);
+// Same, also before its cover arrives: such a pick lasts while the session is open, meta_now()
+// answers for it and meta_cover() has no bytes until the art comes. False when it has no session.
+bool meta_pick(const char *id);
 // Sender kind: the model prefix, then the user agent, then the name, else META_HOST_AIRPLAY
 enum meta_host meta_host_kind(const struct meta_now *now);
 // "iPhone", "iPad", "iPod", "Mac", "PC", "Apple TV", "HomePod" or "AirPlay"
@@ -55,6 +60,6 @@ const char *meta_host_type(enum meta_host kind);
 const char *meta_host_label(const struct meta_now *now);
 // Track position in seconds, advanced from the last report while playing
 double meta_position(const struct meta_now *now);
-// Send a DACP command ("playpause", "nextitem", "previtem") to that device's source
+// Send a command ("playpause", "nextitem", "previtem") to that device's source, over DACP or, for AirPlay 2, the <device>.remote FIFO
 bool meta_remote(const char *cmd);
 #endif /* SP_META_H */

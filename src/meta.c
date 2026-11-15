@@ -43,6 +43,7 @@
 #define CLIP FOURCC('c', 'l', 'i', 'p')
 #define ACRE FOURCC('a', 'c', 'r', 'e')
 #define DAPO FOURCC('d', 'a', 'p', 'o')
+#define DAID FOURCC('d', 'a', 'i', 'd')
 #define MINM FOURCC('m', 'i', 'n', 'm')
 #define ASAR FOURCC('a', 's', 'a', 'r')
 #define ASTM FOURCC('a', 's', 't', 'm')
@@ -79,6 +80,8 @@ struct pipe {
     char clip[64];
     char acre[32];
     unsigned dapo;
+    // Which DACP items were logged in this session
+    unsigned dacp_logged;
     // A sender's session is open, everything above belongs to it
     bool session;
     // Its connection was counted, and since when it is gone (0 while there)
@@ -86,12 +89,16 @@ struct pipe {
     unsigned long gone_at;
     // Name or model arrived since the last conn: AirPlay 2 sends them in the first SETUP, before conn
     bool host_fresh;
+    // The sender's name, kept across sessions of the same device until the sender leaves
+    char sender[64];
 };
 
 static struct pipe pipes[AIRPLAY_DEV_MAX];
 static const struct pipe *shown;
 // Picked by meta_select(), wins over the automatic pick while it plays
 static const struct pipe *selected;
+// The pick was made before any cover arrived: it stays while the session lasts, until a cover comes
+static bool selected_bare;
 static unsigned shown_cover_serial;
 static unsigned serial;
 static char last_id[sizeof(((struct airplay_dev *)0)->id)];
@@ -110,6 +117,30 @@ static const char *meta_dir(void)
     return (d && *d) ? d : META_DIR;
 }
 
+// Command FIFO of an AirPlay 2 instance: shairport-sync-v2 reads it, the interface scripts create it
+static void ctl_path(const struct pipe *p, char *path, size_t size)
+{
+    snprintf(path, size, "%s/%s.remote", meta_dir(), p->id);
+}
+// Open it for a command, -1 when no instance reads it (v1, stopped or absent)
+static int ctl_open(const struct pipe *p)
+{
+    char path[256];
+    ctl_path(p, path, sizeof(path));
+    return open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+}
+static bool ctl_ready(const struct pipe *p)
+{
+    int fd = ctl_open(p);
+    if (fd < 0)
+        return false;
+    close(fd);
+    return true;
+}
+static bool dacp_complete(const struct pipe *p)
+{
+    return p->clip[0] && p->acre[0] && p->dapo;
+}
 static void pipe_close(struct pipe *p)
 {
     if (p->fd >= 0)
@@ -225,6 +256,14 @@ static void set_elapsed(struct pipe *p, double elapsed)
     p->now.has_elapsed = true;
 }
 
+// Log a DACP item once per session, to see on the device which one never arrives
+static void dacp_log(struct pipe *p, unsigned bit, const char *what, const char *text)
+{
+    if (p->dacp_logged & bit)
+        return;
+    p->dacp_logged |= bit;
+    fprintf(stderr, "seamless-point-ui: %s dacp %s %s\n", p->id, what, text);
+}
 // Drop the session's cover, text, sender and play state. The DACP details only go with
 // dacp: a new connection may send acre before its conn.
 static void session_end(struct pipe *p, const char *why, bool dacp)
@@ -244,9 +283,12 @@ static void session_end(struct pipe *p, const char *why, bool dacp)
     p->session = false;
     p->had_client = false;
     p->gone_at = 0;
+    // The route (dacp or ap2) is chosen again by the next session
+    p->dacp_logged &= ~(16u | 32u);
     if (dacp) {
         p->clip[0] = p->acre[0] = '\0';
         p->dapo = 0;
+        p->dacp_logged = 0;
     }
     p->host_fresh = false;
     if (selected == p)
@@ -352,6 +394,19 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
 
     // A new sender: nothing of the last one shows before its own items arrive.
     // Its own name and model, sent just before conn, are kept.
+    if (code == CONN && data && p->session && p->clip[0]) {
+        set_text(ip, sizeof(ip), data, n);
+        if (!strcmp(ip, p->clip)) {
+            // Same sender, next track: the cover and the sender stay, the track starts over
+            p->now.has_elapsed = false;
+            p->now.elapsed = 0;
+            p->now.duration = 0;
+            p->now.title[0] = p->now.artist[0] = '\0';
+            p->rate_known = false;
+            p->host_fresh = false;
+            code = 0;
+        }
+    }
     if (code == CONN) {
         char name[sizeof(p->now.host_name)], model[sizeof(p->now.host_model)], agent[sizeof(p->now.host_agent)];
         bool fresh = p->host_fresh;
@@ -359,6 +414,9 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
         memcpy(name, p->now.host_name, sizeof(name));
         memcpy(model, p->now.host_model, sizeof(model));
         memcpy(agent, p->now.host_agent, sizeof(agent));
+        // A different sender replaced the last one: its name goes too, unless it sent its own
+        if (p->session && !fresh)
+            p->sender[0] = '\0';
         session_end(p, "new connection", false);
         if (fresh) {
             memcpy(p->now.host_name, name, sizeof(name));
@@ -410,17 +468,20 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
             break;
         }
         p->lingering = false;
-        p->dapo = 0;
         break;
     case DISC:
         // AirPlay 2 sender gone, but not the late disc of a sender that was replaced
         if (data)
             set_text(ip, sizeof(ip), data, n);
-        if (!data || !p->clip[0] || !strcmp(ip, p->clip))
+        if (!data || !p->clip[0] || !strcmp(ip, p->clip)) {
             session_end(p, "disconnect", true);
+            p->sender[0] = '\0';
+        }
         break;
     case SNAM:
         host_set(p, p->now.host_name, sizeof(p->now.host_name), "name", data, n);
+        if (data)
+            set_text(p->sender, sizeof(p->sender), data, n);
         break;
     case CMOD:
         host_set(p, p->now.host_model, sizeof(p->now.host_model), "model", data, n);
@@ -456,18 +517,34 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
         break;
 #endif
     case CLIP:
-        if (data)
+        if (data) {
             set_text(p->clip, sizeof(p->clip), data, n);
+            dacp_log(p, 1, "clip", p->clip);
+        }
         break;
     case ACRE:
-        if (data)
+        if (data) {
             set_text(p->acre, sizeof(p->acre), data, n);
+            dacp_log(p, 2, "acre", p->acre);
+        }
+        break;
+    case DAID:
+        if (data) {
+            char id[32];
+            set_text(id, sizeof(id), data, n);
+            dacp_log(p, 8, "daid", id);
+        }
         break;
     case DAPO:
         // The source's DACP port from its mDNS record, 0 when it went away
         p->dapo = data ? (unsigned)strtoul((const char *)data, NULL, 10) : 0;
         if (p->dapo > 65535)
             p->dapo = 0;
+        if (p->dapo) {
+            char port[8];
+            snprintf(port, sizeof(port), "%u", p->dapo);
+            dacp_log(p, 4, "dapo", port);
+        }
         break;
     default:
         break;
@@ -608,8 +685,10 @@ static void clients_track(struct pipe *p, int clients)
         return;
     if (!p->gone_at)
         p->gone_at = t ? t : 1;
-    else if (t - p->gone_at >= META_GONE_MS)
+    else if (t - p->gone_at >= META_GONE_MS) {
         session_end(p, "sender gone", true);
+        p->sender[0] = '\0';
+    }
 }
 
 void meta_poll(const struct airplay_dev *devs, int n)
@@ -624,10 +703,22 @@ void meta_poll(const struct airplay_dev *devs, int n)
         p->seen = true;
         if (p->fd < 0)
             pipe_open(p);
-        if (p->fd >= 0 && drain(p) && p->session)
-            session_end(p, "instance stopped", true);
+        if (p->fd >= 0 && drain(p)) {
+            if (p->session)
+                session_end(p, "instance stopped", true);
+            p->sender[0] = '\0';
+        }
         clients_track(p, devs[i].clients);
-        p->now.remote = p->clip[0] && p->acre[0] && p->dapo;
+        // DACP of a classic sender, else the AirPlay 2 command FIFO: an AirPlay 2 sender sends no DACP
+        if (dacp_complete(p)) {
+            p->now.remote = true;
+            dacp_log(p, 16, "remote", "dacp");
+        } else if (p->session && ctl_ready(p)) {
+            p->now.remote = true;
+            dacp_log(p, 32, "remote", "ap2");
+        } else {
+            p->now.remote = false;
+        }
     }
     for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
         if (pipes[i].used && !pipes[i].seen)
@@ -652,8 +743,11 @@ const uint8_t *meta_cover(size_t *len, unsigned *out_serial)
 {
     const struct pipe *best;
 
-    // The selected device until its session ends or it stops
-    if (selected && !showable((struct pipe *)selected))
+    // The selected device until its session ends or it stops. A pick made without a cover
+    // lasts as long as the session, its cover then follows the normal rules.
+    if (selected && selected_bare && selected->cover_len)
+        selected_bare = false;
+    if (selected && !(selected_bare ? selected->used && selected->session : showable((struct pipe *)selected)))
         selected = NULL;
     best = selected;
     // Else the device that started playing first wins, until it stops
@@ -707,6 +801,18 @@ bool meta_select(const char *id)
     if (!p || !showable(p))
         return false;
     selected = p;
+    selected_bare = false;
+    return true;
+}
+
+bool meta_pick(const char *id)
+{
+    struct pipe *p = find(id);
+
+    if (!p || !p->session)
+        return false;
+    selected = p;
+    selected_bare = !showable(p);
     return true;
 }
 
@@ -798,5 +904,29 @@ bool meta_remote(const char *cmd)
 {
     if (!shown || !shown->now.remote)
         return false;
-    return dacp_send(shown->clip, shown->dapo, shown->acre, cmd);
+    if (dacp_complete(shown))
+        return dacp_send(shown->clip, shown->dapo, shown->acre, cmd);
+    // Only the plain command words, one line is atomic in the FIFO
+    char line[32];
+    size_t n = strlen(cmd);
+    if (!n || n >= sizeof(line) - 1)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (cmd[i] < 'a' || cmd[i] > 'z')
+            return false;
+    int fd = ctl_open(shown);
+    if (fd < 0)
+        return false;
+    snprintf(line, sizeof(line), "%s\n", cmd);
+    ssize_t w = write(fd, line, n + 1);
+    close(fd);
+    return w == (ssize_t)(n + 1);
+}
+
+const char *meta_sender(const char *id)
+{
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
+        if (pipes[i].used && !strcmp(pipes[i].id, id))
+            return pipes[i].sender;
+    return "";
 }

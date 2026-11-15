@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "dacp.h"
@@ -23,12 +24,14 @@ static char dir[64];
 static struct airplay_dev devs[NDEV] = { { .id = "usb" }, { .id = "bt1" }, { .id = "dac" } };
 static int wfd[NDEV] = { -1, -1, -1 };
 
+static int dacp_sent;
 bool dacp_send(const char *ip, unsigned port, const char *active_remote, const char *cmd)
 {
     (void)ip;
     (void)port;
     (void)active_remote;
     (void)cmd;
+    dacp_sent++;
     return true;
 }
 
@@ -157,6 +160,53 @@ static enum meta_host kind(const char *model, const char *agent, const char *nam
     return meta_host_kind(&n);
 }
 
+// AirPlay 2 next track: a new conn from the same sender, no new name. The cover and the
+// name stay until the new artwork replaces them.
+static int ap2_next_track(void)
+{
+    const char *name = "Oleh\xe2\x80\x99s iPhone";
+    const struct meta_now *n;
+    size_t len;
+    unsigned s1, s2;
+    ssnc(0, "disc", NULL);
+    ssnc(1, "disc", NULL);
+    ssnc(2, "disc", NULL);
+    session(0, "10.0.0.5", "iPhone14,2", name, "COVER1");
+    ssnc(0, "clip", "10.0.0.5");
+    CHECK(cover_is("COVER1"));
+    CHECK(!strcmp(meta_sender("usb"), name));
+    meta_cover(&len, &s1);
+    ssnc(0, "pend", NULL);
+    CHECK(cover_is("COVER1"));
+    ssnc(0, "conn", "10.0.0.5");
+    ssnc(0, "clip", "10.0.0.5");
+    ssnc(0, "pbeg", NULL);
+    CHECK(meta_cover(&len, &s2) && s2 == s1);
+    CHECK(cover_is("COVER1"));
+    n = meta_device("usb");
+    CHECK(n && !strcmp(n->host_name, name));
+    CHECK(!strcmp(meta_sender("usb"), name));
+    ssnc(0, "PICT", "COVER2");
+    CHECK(cover_is("COVER2"));
+    CHECK(meta_device("usb"));
+    // aend then conn: the cover stays while the sender plays on
+    ssnc(0, "aend", NULL);
+    ssnc(0, "conn", "10.0.0.5");
+    ssnc(0, "pbeg", NULL);
+    CHECK(cover_is("COVER2"));
+    CHECK(!strcmp(meta_sender("usb"), name));
+    // A different sender replaces it: cover and name go, its own name wins
+    ssnc(0, "conn", "10.0.0.9");
+    CHECK(!cover(NULL));
+    CHECK(!meta_sender("usb")[0]);
+    ssnc(0, "snam", "Other");
+    CHECK(!strcmp(meta_sender("usb"), "Other"));
+    // The sender leaves
+    ssnc(0, "clip", "10.0.0.9");
+    ssnc(0, "disc", "10.0.0.9");
+    CHECK(!meta_sender("usb")[0]);
+    return 0;
+}
 static int test(void)
 {
     const struct meta_now *n;
@@ -257,6 +307,16 @@ static int test(void)
     ssnc(1, "disc", "192.168.1.30");
     CHECK(cover_is("COVER-U2"));
     CHECK(!strcmp(meta_last_device(), "usb"));
+    // meta_pick() also takes a session without a cover: no bytes, its now playing, then its art
+    CHECK(!meta_pick("nope"));
+    CHECK(meta_pick("dac"));
+    CHECK(!cover(NULL));
+    CHECK(meta_now() && meta_now() == meta_device("dac"));
+    CHECK(!strcmp(meta_last_device(), "dac"));
+    ssnc(2, "PICT", "COVER-D");
+    CHECK(cover_is("COVER-D"));
+    ssnc(2, "disc", "192.168.1.40");
+    CHECK(cover_is("COVER-U2"));
 
     // i. Sender kinds from the model, the user agent and the name
     CHECK(kind("AppleTV11,1", "", "") == META_HOST_APPLE_TV);
@@ -274,7 +334,112 @@ static int test(void)
     CHECK(kind("", "", "") == META_HOST_AIRPLAY);
     CHECK(!strcmp(meta_host_label(NULL), "AirPlay"));
     CHECK(!strcmp(meta_host_type(META_HOST_APPLE_TV), "Apple TV"));
-    return 0;
+    // j. The real 5.6.2 order of an AirPlay 2 session, dapo comes later from the avahi thread
+    ssnc(0, "acre", "123456");
+    ssnc(0, "daid", "ABCDEF");
+    ssnc(0, "conn", "192.168.1.40");
+    ssnc(0, "clip", "192.168.1.40");
+    ssnc(0, "acre", "123456");
+    ssnc(0, "snam", "Phone");
+    ssnc(0, "cmod", "iPhone14,2");
+    ssnc(0, "pbeg", NULL);
+    ssnc(0, "PICT", "COVER-R");
+    n = meta_device("usb");
+    CHECK(n && !n->remote);
+    ssnc(0, "dapo", "49152");
+    n = meta_device("usb");
+    CHECK(n && n->remote);
+    // A track change, a pause and the aend 5 s after it keep it
+    ssnc(0, "pend", NULL);
+    ssnc(0, "pbeg", NULL);
+    CHECK(meta_device("usb") && meta_device("usb")->remote);
+    ssnc(0, "paus", NULL);
+    ssnc(0, "aend", NULL);
+    n = meta_device("usb");
+    CHECK(n && n->remote);
+    // The service withdrawn and back
+    ssnc(0, "dapo", "0");
+    CHECK(meta_device("usb") && !meta_device("usb")->remote);
+    ssnc(0, "dapo", "49152");
+    CHECK(meta_device("usb") && meta_device("usb")->remote);
+    ssnc(0, "pend", NULL);
+    ssnc(0, "aend", NULL);
+    CHECK(!meta_device("usb"));
+    // k. Classic AirPlay: clip, acre and daid from ANNOUNCE, dapo before the cover
+    ssnc(0, "conn", "192.168.1.41");
+    ssnc(0, "clip", "192.168.1.41");
+    ssnc(0, "acre", "654321");
+    ssnc(0, "daid", "FEDCBA");
+    ssnc(0, "pbeg", NULL);
+    ssnc(0, "dapo", "50000");
+    ssnc(0, "PICT", "COVER-S");
+    n = meta_device("usb");
+    CHECK(n && n->remote);
+    ssnc(0, "pend", NULL);
+    ssnc(0, "pbeg", NULL);
+    CHECK(meta_device("usb") && meta_device("usb")->remote);
+    ssnc(0, "disc", "192.168.1.41");
+    CHECK(!meta_device("usb"));
+    // l. AirPlay 2 sender with no DACP (the iPhone case): the command FIFO of shairport-sync-v2
+    char ctl[128];
+    char buf[64];
+    int rfd;
+    snprintf(ctl, sizeof(ctl), "%s/usb.remote", dir);
+    ssnc(0, "conn", "2001:db8::46f6");
+    ssnc(0, "clip", "2001:db8::46f6");
+    ssnc(0, "snam", "Phone");
+    ssnc(0, "cmod", "iPhone14,2");
+    ssnc(0, "pbeg", NULL);
+    ssnc(0, "PICT", "COVER-T");
+    // no FIFO: greyed, and a tap goes nowhere
+    n = meta_device("usb");
+    CHECK(n && !n->remote);
+    CHECK(meta_select("usb"));
+    CHECK(!meta_remote("nextitem"));
+    // FIFO without a reader (v1, or the instance is not running): still greyed, nothing blocks
+    CHECK(mkfifo(ctl, 0600) == 0);
+    poll_all();
+    n = meta_device("usb");
+    CHECK(n && !n->remote);
+    CHECK(!meta_remote("nextitem"));
+    // shairport-sync-v2 reads it: enabled, commands arrive as lines
+    rfd = open(ctl, O_RDONLY | O_NONBLOCK);
+    CHECK(rfd >= 0);
+    poll_all();
+    n = meta_device("usb");
+    CHECK(n && n->remote);
+    dacp_sent = 0;
+    CHECK(meta_remote("nextitem"));
+    CHECK(meta_remote("playpause"));
+    memset(buf, 0, sizeof(buf));
+    CHECK(read(rfd, buf, sizeof(buf) - 1) == (ssize_t)strlen("nextitem\nplaypause\n"));
+    CHECK(!strcmp(buf, "nextitem\nplaypause\n"));
+    CHECK(dacp_sent == 0);
+    // only plain command words
+    CHECK(!meta_remote(""));
+    CHECK(!meta_remote("a b"));
+    CHECK(!meta_remote("next\nitem"));
+    CHECK(read(rfd, buf, sizeof(buf)) <= 0); // nothing more written
+    ssnc(0, "disc", "2001:db8::46f6");
+    CHECK(!meta_device("usb"));
+    // a classic sender with complete DACP on the same instance goes over DACP, not the FIFO
+    ssnc(0, "conn", "192.168.1.42");
+    ssnc(0, "clip", "192.168.1.42");
+    ssnc(0, "acre", "111");
+    ssnc(0, "daid", "AAA");
+    ssnc(0, "pbeg", NULL);
+    ssnc(0, "dapo", "50001");
+    ssnc(0, "PICT", "COVER-U");
+    n = meta_device("usb");
+    CHECK(n && n->remote);
+    CHECK(meta_select("usb"));
+    CHECK(meta_remote("previtem"));
+    CHECK(dacp_sent == 1);
+    CHECK(read(rfd, buf, sizeof(buf)) <= 0); // nothing more written
+    ssnc(0, "disc", "192.168.1.42");
+    close(rfd);
+    unlink(ctl);
+    return ap2_next_track();
 }
 
 int main(void)

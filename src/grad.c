@@ -22,6 +22,7 @@ struct slot {
     bool ready;
 };
 
+const struct grad_spot grad_idle_glow[GRAD_IDLE_SPOTS] = { { -70, -80, 170, TH_PRIMARY, 18 }, { 80, 90, 150, TH_AP2, 10 } };
 static struct slot slots[GRAD_SLOTS];
 
 static const uint8_t bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
@@ -107,6 +108,10 @@ const lv_image_dsc_t *grad_get(enum grad_slot slot, const struct grad_spot *s, i
     return &g->dsc;
 }
 
+const lv_image_dsc_t *grad_idle(void)
+{
+    return grad_get(GRAD_IDLE, grad_idle_glow, GRAD_IDLE_SPOTS);
+}
 uint32_t grad_cover_tint(const uint8_t *rgb565, int w, int h)
 {
     // Saturation-weighted mean over every 4th pixel of every 4th row, grey barely counts

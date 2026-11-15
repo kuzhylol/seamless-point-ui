@@ -12,7 +12,7 @@
 #include "home.h"
 #include "ratelimit.h"
 
-#define SP_DIM_MS 30000
+#define SP_DIM_MS 60000
 #define SP_DIM_LEVEL 20
 #define SP_DIM_FADE_MS 400
 #define SP_DIM_WAKE_MS 150
@@ -41,7 +41,7 @@ static bool dimmed;
 static bool pressing;
 static bool released;
 static uint32_t released_at;
-// Last time the display was woken or the cover was up, the 30 s count starts there too
+// Last time the display was woken or the cover was up, the 60 s count starts there too
 static uint32_t bright_at;
 static int32_t level = 100;
 
@@ -193,7 +193,7 @@ static void on_overlay(lv_event_t *e)
         lv_obj_add_flag(overlay, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Only a touch or the cover wakes the display, lv_display_trigger_activity() only postpones the dim
+// Only a touch, the cover or dim_wake() wakes the display, lv_display_trigger_activity() only postpones the dim
 static void poll_cb(lv_timer_t *t)
 {
     (void)t;
@@ -207,6 +207,16 @@ static void poll_cb(lv_timer_t *t)
         return;
     if (lv_display_get_inactive_time(NULL) >= SP_DIM_MS && lv_tick_elaps(bright_at) >= SP_DIM_MS)
         dim();
+}
+
+void dim_wake(void)
+{
+    if (!timer)
+        return;
+    if (dimmed)
+        wake();
+    else
+        bright_at = lv_tick_get();
 }
 
 void dim_init(void)

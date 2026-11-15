@@ -1,6 +1,7 @@
 #include "theme.h"
 
 #include <string.h>
+#include "grad.h"
 
 // Release eases back, the press itself shows at once: a slow press-in feels like lag
 #define TH_ANIM_MS 160
@@ -63,6 +64,12 @@ void th_init(void)
     lv_style_set_text_color(&st_disabled, lv_color_hex(TH_TEXT_3));
 }
 
+void th_screen_bg(lv_obj_t *obj)
+{
+    lv_obj_set_style_bg_color(obj, lv_color_hex(TH_BG), 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_image_src(obj, grad_idle(), 0);
+}
 lv_color_t th_tint(uint32_t accent, uint8_t pct)
 {
     return lv_color_mix(lv_color_hex(accent), lv_color_hex(TH_BG), (uint8_t)(pct * 255 / 100));

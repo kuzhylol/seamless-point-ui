@@ -1,12 +1,16 @@
 // Headless test of the dimming: the real ui.c, home.c and dim.c on a dummy 240x240 display
 // with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight|tap|btconnect [v1|v2 [empty]]
+// or, in sp-ui-bt-test with the real bt_ui.c: btscroll|btback
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "lvgl.h"
+#include "grad.h"
+#include "theme.h"
 
+#include "bt_ui.h"
 #include "home.h"
 #include "stubs.h"
 #include "ui.h"
@@ -44,10 +48,13 @@ static uint32_t tick(void)
     return now;
 }
 
+// The last frame, RGB565
+static uint16_t frame[240 * 240];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p)
 {
-    (void)a;
-    (void)p;
+    int32_t w = lv_area_get_width(a);
+    for (int32_t y = a->y1; y <= a->y2; y++)
+        memcpy(&frame[y * 240 + a->x1], p + (size_t)(y - a->y1) * (size_t)w * 2, (size_t)w * 2);
     lv_display_flush_ready(d);
 }
 
@@ -173,8 +180,8 @@ static int test(void)
 {
     int n;
 
-    // 1. Without a cover: the 15 s timeout goes to the pager, dimmed at 30 s
-    run(29500);
+    // 1. Without a cover: the 15 s timeout goes to the pager, dimmed at 60 s
+    run(59500);
     CHECK(is_bright());
     CHECK(lv_screen_active() == pager);
     run(1500);
@@ -189,12 +196,12 @@ static int test(void)
     tap(BTN_X, BTN_Y);
     CHECK(stub_switches == 1);
     // 3. A swipe and a long hold on the dimmed display do nothing
-    run(31000);
+    run(61000);
     CHECK(is_dimmed());
     swipe_left();
     CHECK(lv_obj_get_index(lv_tileview_get_tile_active(tv)) == 0);
     CHECK(lv_screen_active() == pager);
-    run(31000);
+    run(61000);
     CHECK(is_dimmed());
     press(120, 120);
     run(500);
@@ -220,11 +227,11 @@ static int test(void)
     CHECK(dims == n);
     CHECK(is_bright());
     CHECK(home_cover_visible());
-    // 5. Playback ends: 30 s at full brightness first, then one dim and no flapping
+    // 5. Playback ends: 60 s at full brightness first, then one dim and no flapping
     cover(false);
-    run(200);
+    run(3300);
     CHECK(!home_cover_visible());
-    run(29300);
+    run(59300);
     CHECK(is_bright());
     run(1500);
     CHECK(is_dimmed());
@@ -238,7 +245,7 @@ static int test(void)
     CHECK(is_bright());
     // 7. A Bluetooth scan holds the dim off but never wakes the display
     cover(false);
-    run(31000);
+    run(64000);
     CHECK(is_dimmed());
     n = dims;
     stub_bt_working = true;
@@ -251,7 +258,7 @@ static int test(void)
     CHECK(dims == n);
     CHECK(is_bright());
     stub_bt_working = false;
-    run(31000);
+    run(61000);
     CHECK(is_dimmed());
     CHECK(dims == n + 1);
     return 0;
@@ -271,6 +278,235 @@ static uint32_t tile_index(void)
 }
 
 // A single tap on a device tile's background shows that device's cover, nothing else does
+// The three cover buttons are visible, disabled unless on, and only an enabled one sends
+static bool remote_check(bool on)
+{
+    static const char *const cmd[3] = { "previtem", "playpause", "nextitem" };
+    static const int32_t bx[3] = { 32, 120, 208 };
+    static const int32_t by[3] = { 100, 216, 100 };
+    int calls = stub_remotes;
+    for (int i = 0; i < 3; i++) {
+        lv_point_t pt = { bx[i], by[i] };
+        lv_obj_t *b = lv_indev_search_obj(lv_layer_top(), &pt);
+        if (b && !lv_obj_has_flag(b, LV_OBJ_FLAG_CLICKABLE))
+            b = lv_obj_get_parent(b);
+        if (!b || lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_state(b, LV_STATE_DISABLED) == on)
+            return false;
+        tap(bx[i], by[i]);
+        if (!home_cover_visible())
+            return false;
+        if (on) {
+            calls++;
+            if (stub_remotes != calls || strcmp(stub_remote_cmd, cmd[i]))
+                return false;
+        } else if (stub_remotes != calls) {
+            return false;
+        }
+    }
+    return true;
+}
+// A label under obj shows this text
+static bool has_text(lv_obj_t *obj, const char *text)
+{
+    if (lv_obj_check_type(obj, &lv_label_class) && strstr(lv_label_get_text(obj), text))
+        return true;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++)
+        if (has_text(lv_obj_get_child(obj, (int32_t)i), text))
+            return true;
+    return false;
+}
+static lv_obj_t *find_class(lv_obj_t *obj, const lv_obj_class_t *c)
+{
+    if (lv_obj_check_type(obj, c))
+        return obj;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
+        lv_obj_t *f = find_class(lv_obj_get_child(obj, (int32_t)i), c);
+        if (f)
+            return f;
+    }
+    return NULL;
+}
+// The play button clears the progress bar, and the bar is one object that only changes its value
+static int test_progress(void)
+{
+    lv_obj_t *bar, *play, *cover_view;
+    lv_area_t ba, pa;
+    int32_t before, after;
+    lv_screen_load(pager);
+    run(400);
+    snprintf(stub_last_dev, sizeof(stub_last_dev), "usb");
+    stub_timed = true;
+    stub_pos = 20;
+    cover(true);
+    run(300);
+    tap(BG_X, BG_Y);
+    CHECK(home_cover_visible());
+    run(300);
+    cover_view = lv_layer_top();
+    bar = find_class(cover_view, &lv_bar_class);
+    CHECK(bar);
+    {
+        lv_point_t pt = { 120, 216 };
+        play = lv_indev_search_obj(cover_view, &pt);
+        if (play && !lv_obj_has_flag(play, LV_OBJ_FLAG_CLICKABLE))
+            play = lv_obj_get_parent(play);
+    }
+    CHECK(play);
+    CHECK(!lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN));
+    lv_obj_get_coords(bar, &ba);
+    lv_obj_get_coords(play, &pa);
+    // Visible area and the touch margin both clear the bar
+    CHECK(pa.y1 - 6 > ba.y2);
+    CHECK(pa.y2 <= 240 - 4);
+    before = lv_bar_get_value(bar);
+    CHECK(before == 100);
+    // The position moves: same bar object, new value, and no hide in between
+    stub_pos = 100;
+    for (int i = 0; i < 10; i++) {
+        run(100);
+        CHECK(find_class(cover_view, &lv_bar_class) == bar);
+        CHECK(!lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN));
+    }
+    after = lv_bar_get_value(bar);
+    CHECK(after == 500 && after != before);
+    // A new track has no position for a moment: the bar stays shown and rewinds, then comes back
+    stub_timed = false;
+    for (int i = 0; i < 15; i++) {
+        run(100);
+        CHECK(find_class(cover_view, &lv_bar_class) == bar);
+        CHECK(!lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN));
+    }
+    CHECK(lv_bar_get_value(bar) == 0);
+    stub_timed = true;
+    stub_pos = 40;
+    run(300);
+    CHECK(find_class(cover_view, &lv_bar_class) == bar);
+    CHECK(!lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_bar_get_value(bar) == 200);
+    // The cover changes (new serial): still the same bar
+    cover(true);
+    run(500);
+    CHECK(find_class(cover_view, &lv_bar_class) == bar);
+    CHECK(!lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN));
+    stub_timed = false;
+    stub_pos = 0;
+    stub_last_dev[0] = '\0';
+    return 0;
+}
+// Next track: the cover is gone for a moment and the new client joins the same device
+static int test_track_change(void)
+{
+    const char *name = "Oleh\xe2\x80\x99s iPhone";
+    int selects;
+    lv_screen_load(pager);
+    stub_clients = 0;
+    run(400);
+    // Chip: the sender's own name, else Connected, never AirPlay
+    stub_clients = 1;
+    run(3000);
+    CHECK(has_text(pager, "Connected"));
+    CHECK(!has_text(pager, "AirPlay  "));
+    snprintf(stub_sender, sizeof(stub_sender), "%s", name);
+    run(1500);
+    CHECK(has_text(pager, name));
+    CHECK(!has_text(pager, "Connected"));
+    // The cover shows, a new track drops it for less than the grace: the overlay stays
+    snprintf(stub_last_dev, sizeof(stub_last_dev), "usb");
+    cover(true);
+    run(300);
+    tap(BG_X, BG_Y);
+    CHECK(home_cover_visible());
+    cover(false);
+    for (int i = 0; i < 20; i++) {
+        run(100);
+        CHECK(home_cover_visible());
+    }
+    cover(true);
+    run(4000);
+    CHECK(home_cover_visible());
+    // A new client on the device whose cover shows: no switch to the device screen
+    selects = stub_selects;
+    stub_clients = 0;
+    run(1500);
+    stub_clients = 1;
+    for (int i = 0; i < 40; i++) {
+        run(100);
+        CHECK(home_cover_visible());
+    }
+    CHECK(stub_selects == selects);
+    // The cover really ends: the overlay hides after the grace
+    cover(false);
+    run(500);
+    CHECK(home_cover_visible());
+    run(3000);
+    CHECK(!home_cover_visible());
+    stub_clients = 0;
+    stub_sender[0] = '\0';
+    stub_last_dev[0] = '\0';
+    return 0;
+}
+// The streaming chip opens the cover overlay of its device, with or without art
+#define CHIP_X 120
+#define CHIP_Y 148
+static int test_chip_cover(void)
+{
+    int selects;
+    lv_screen_load(pager);
+    cover(false);
+    stub_session = false;
+    stub_clients = 1;
+    snprintf(stub_sender, sizeof(stub_sender), "Oleh's iPhone");
+    run(3000);
+    CHECK(!home_cover_visible());
+    // No session: the chip tap does nothing
+    selects = stub_selects;
+    tap(CHIP_X, CHIP_Y);
+    CHECK(stub_selects == selects + 1);
+    CHECK(!home_cover_visible());
+    CHECK(!home_has_cover());
+    // A live session without art: the overlay opens, empty art area, no placeholder text
+    // A session alone never opens it, the overlay is still wanted from the earlier covers
+    stub_session = true;
+    run(300);
+    CHECK(!home_cover_visible());
+    selects = stub_selects;
+    tap(CHIP_X, CHIP_Y);
+    CHECK(stub_selects == selects + 1);
+    CHECK(!strcmp(stub_selected, "usb"));
+    CHECK(home_cover_visible());
+    CHECK(!home_has_cover());
+    CHECK(!has_text(lv_layer_top(), "No cover"));
+    CHECK(!has_text(lv_layer_top(), "Nothing playing"));
+    CHECK(!has_text(lv_layer_top(), "Oleh"));
+    // It stays up for a long while without art
+    for (int i = 0; i < 50; i++) {
+        run(100);
+        CHECK(home_cover_visible());
+    }
+    // The art arrives: it fills in, the overlay never closes
+    cover(true);
+    for (int i = 0; i < 30; i++) {
+        run(100);
+        CHECK(home_cover_visible());
+    }
+    CHECK(home_has_cover());
+    // A tap closes it as always
+    tap(120, 120);
+    CHECK(!home_cover_visible());
+    CHECK(lv_screen_active() == pager);
+    cover(false);
+    run(3500);
+    // Opened without art, the session ends: it closes as with a cover
+    tap(CHIP_X, CHIP_Y);
+    CHECK(home_cover_visible());
+    stub_session = false;
+    run(300);
+    CHECK(!home_cover_visible());
+    stub_clients = 0;
+    stub_sender[0] = '\0';
+    run(1500);
+    return 0;
+}
 static int test_tap(void)
 {
     int selects, toasts;
@@ -286,7 +522,14 @@ static int test_tap(void)
     CHECK(home_cover_visible());
     CHECK(stub_selects == 1);
     CHECK(!strcmp(stub_selected, "usb"));
-    // b. A tap on the cover closes it, the tile is under it again
+    // b. Remote control buttons: greyed without DACP, a tap on them keeps the cover
+    CHECK(remote_check(false));
+    stub_remote = true;
+    run(600);
+    CHECK(remote_check(true));
+    stub_remote = false;
+    stub_remotes = 0;
+    // A tap on the cover closes it, the tile is under it again
     tap(120, 120);
     CHECK(!home_cover_visible());
     CHECK(lv_screen_active() == pager);
@@ -330,7 +573,8 @@ static int test_tap(void)
     run(500);
     CHECK(stub_selects == selects);
     CHECK(home_active());
-    return 0;
+    CHECK(!test_progress());
+    return test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack
@@ -448,6 +692,229 @@ static int test_btconnect(bool v1)
     return 0;
 }
 
+#ifdef SP_TEST_REAL_BT_UI
+// The paired list is the only child of the Bluetooth screen with the speaker rows
+static lv_obj_t *bt_list(int rows)
+{
+    lv_obj_t *scr = lv_screen_active();
+
+    for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++)
+        if ((int)lv_obj_get_child_count(lv_obj_get_child(scr, i)) == rows)
+            return lv_obj_get_child(scr, i);
+    return NULL;
+}
+
+// Finger down on the list and dragged up, still down
+static void bt_drag(void)
+{
+    press(120, 120);
+    run(30);
+    for (int i = 0; i < 8; i++) {
+        py -= 12;
+        run(20);
+    }
+    run(100);
+}
+
+// The paired list scrolls back to the top by itself, never under a finger
+static int test_btscroll(void)
+{
+    lv_obj_t *l;
+    int32_t y;
+
+    stub_bt_rows = 6;
+    lv_screen_load(pager);
+    run(500);
+    bt_ui_open();
+    run(600);
+    l = bt_list(6);
+    CHECK(l);
+    CHECK(lv_obj_get_scroll_y(l) == 0);
+    // a. Scrolled down, it rests inside the rows (no empty space past the last one)
+    bt_drag();
+    down = false;
+    run(300);
+    y = lv_obj_get_scroll_y(l);
+    CHECK(y > 0);
+    CHECK(lv_obj_get_scroll_bottom(l) >= 0);
+    // c. A rebuild while scrolled keeps the position
+    stub_bt_rows = 7;
+    run(600);
+    l = bt_list(7);
+    CHECK(l);
+    CHECK(lv_obj_get_scroll_y(l) == y);
+    // b. Left alone for 4.5 s: back at the top
+    run(4500);
+    CHECK(lv_obj_get_scroll_y(l) == 0);
+    // c. A rebuild at the top stays at the top
+    stub_bt_rows = 6;
+    run(600);
+    l = bt_list(6);
+    CHECK(l);
+    CHECK(lv_obj_get_scroll_y(l) == 0);
+    // b. A finger held down on the list: no return
+    bt_drag();
+    y = lv_obj_get_scroll_y(l);
+    CHECK(y > 0);
+    run(9000);
+    CHECK(lv_obj_get_scroll_y(l) == y);
+    // The 4 s count from the release, not from the last touch
+    down = false;
+    run(300);
+    y = lv_obj_get_scroll_y(l);
+    CHECK(y > 0);
+    run(3200);
+    CHECK(lv_obj_get_scroll_y(l) == y);
+    run(1000);
+    CHECK(lv_obj_get_scroll_y(l) == 0);
+    return 0;
+}
+// The back button's centre, and the Add button and the first row of the list
+#define BACK_X 120
+#define BACK_Y (120 - 88)
+#define ADD_Y (120 + 82)
+#define ROW_Y 82
+// The '<' closes the list, and from the scan and details views it returns to the list
+static int test_btback_case(int rows, bool scrolled)
+{
+    stub_bt_rows = rows;
+    lv_screen_load(pager);
+    run(500);
+    bt_ui_open();
+    run(600);
+    CHECK(bt_ui_active());
+    if (scrolled) {
+        bt_drag();
+        down = false;
+        run(300);
+        CHECK(lv_obj_get_scroll_y(bt_list(rows)) > 0);
+    }
+    tap(BACK_X, BACK_Y);
+    run(500);
+    CHECK(!bt_ui_active());
+    // Scan view
+    bt_ui_open();
+    run(600);
+    tap(120, ADD_Y);
+    run(500);
+    CHECK(bt_ui_active());
+    tap(BACK_X, BACK_Y);
+    run(500);
+    CHECK(bt_ui_active());
+    tap(BACK_X, BACK_Y);
+    run(500);
+    CHECK(!bt_ui_active());
+    // Details view
+    if (rows) {
+        bt_ui_open();
+        run(600);
+        tap(120, ROW_Y);
+        run(500);
+        CHECK(bt_ui_active());
+        tap(BACK_X, BACK_Y);
+        run(500);
+        CHECK(bt_ui_active());
+        tap(BACK_X, BACK_Y);
+        run(500);
+        CHECK(!bt_ui_active());
+    }
+    return 0;
+}
+
+// Held on the idle screen's Bluetooth button: the controller's long press key opens the screens,
+// the release clicks the button and opens them again
+static int test_btback_hold(void)
+{
+    stub_bt_rows = 3;
+    home_show();
+    run(1500);
+    CHECK(home_active());
+    press(120 + 38, 120 + 46);
+    run(400);
+    stub_gesture = true;
+    run(200);
+    down = false;
+    run(800);
+    CHECK(bt_ui_active());
+    tap(BACK_X, BACK_Y);
+    run(500);
+    CHECK(!bt_ui_active());
+    CHECK(home_active());
+    return 0;
+}
+
+static int test_btback(void)
+{
+    static const int counts[] = { 0, 3, 6 };
+
+    for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        CHECK(!test_btback_case(counts[i], false));
+        if (counts[i] > 3)
+            CHECK(!test_btback_case(counts[i], true));
+    }
+    CHECK(!test_btback_hold());
+    return 0;
+}
+#endif
+
+// Every screen and the cover overlay paint the idle background: same colour, opacity and glow image,
+// and the same pixels in the corners, where no widget sits
+static const int32_t bg_pts[][2] = { { 8, 8 }, { 231, 8 }, { 8, 231 }, { 231, 231 } };
+static void shot(uint16_t *out)
+{
+    lv_obj_invalidate(lv_screen_active());
+    run(600);
+    lv_refr_now(NULL);
+    for (unsigned i = 0; i < 4; i++)
+        out[i] = frame[bg_pts[i][1] * 240 + bg_pts[i][0]];
+}
+static int bg_style(lv_obj_t *s)
+{
+    CHECK(lv_color_eq(lv_obj_get_style_bg_color(s, 0), lv_color_hex(TH_BG)));
+    CHECK(lv_obj_get_style_bg_opa(s, 0) == LV_OPA_COVER);
+    CHECK(lv_obj_get_style_bg_image_src(s, 0) == grad_idle());
+    return 0;
+}
+static int test_bg(void)
+{
+    lv_obj_t *now_view = lv_obj_get_child(lv_layer_top(), 0);
+    uint16_t want[4], got[4];
+    CHECK(grad_idle());
+    CHECK(!bg_style(pager));
+    CHECK(!bg_style(now_view));
+    home_show();
+    run(600);
+    CHECK(home_active());
+    CHECK(!bg_style(lv_screen_active()));
+    shot(want);
+    CHECK(want[0] != lv_color_to_u16(lv_color_hex(TH_BG)) || want[3] != lv_color_to_u16(lv_color_hex(TH_BG)));
+    lv_screen_load(pager);
+    run(600);
+    shot(got);
+    CHECK(!memcmp(want, got, sizeof(want)));
+#ifdef SP_TEST_REAL_BT_UI
+    stub_bt_rows = 3;
+    bt_ui_open();
+    run(800);
+    CHECK(bt_ui_active());
+    CHECK(!bg_style(lv_screen_active()));
+    shot(got);
+    CHECK(!memcmp(want, got, sizeof(want)));
+    bt_ui_close();
+    run(800);
+    lv_screen_load(pager);
+    run(600);
+#endif
+    stub_session = true;
+    home_cover_open();
+    run(600);
+    CHECK(home_cover_visible());
+    CHECK(!home_has_cover());
+    shot(got);
+    CHECK(!memcmp(want, got, sizeof(want)));
+    home_cover_show(false);
+    return 0;
+}
 int main(int argc, char **argv)
 {
     lv_display_t *disp;
@@ -455,8 +922,8 @@ int main(int argc, char **argv)
     int rc;
 
     if (argc < 2 || argc > 4 || (strcmp(argv[1], "overlay") && strcmp(argv[1], "backlight") && strcmp(argv[1], "tap") &&
-                                 strcmp(argv[1], "btconnect"))) {
-        fprintf(stderr, "usage: %s overlay|backlight|tap|btconnect [v1|v2 [empty]]\n", argv[0]);
+                                 strcmp(argv[1], "btconnect") && strcmp(argv[1], "btscroll") && strcmp(argv[1], "btback") && strcmp(argv[1], "bg"))) {
+        fprintf(stderr, "usage: %s overlay|backlight|tap|btconnect [v1|v2 [empty]] | bg (btscroll, btback: sp-ui-bt-test)\n", argv[0]);
         return 2;
     }
     btconnect = !strcmp(argv[1], "btconnect");
@@ -486,7 +953,16 @@ int main(int argc, char **argv)
     ui_create(pager);
     tv = lv_obj_get_child(pager, 0);
     overlay = lv_obj_get_child(lv_layer_sys(), 0);
-    if (btconnect) {
+    if (!strcmp(argv[1], "btscroll") || !strcmp(argv[1], "btback")) {
+#ifdef SP_TEST_REAL_BT_UI
+        rc = !strcmp(argv[1], "btscroll") ? test_btscroll() : test_btback();
+#else
+        fprintf(stderr, "%s needs sp-ui-bt-test\n", argv[1]);
+        rc = 2;
+#endif
+    } else if (!strcmp(argv[1], "bg")) {
+        rc = test_bg();
+    } else if (btconnect) {
         // Both AirPlay versions of the new device, or the one asked for
         rc = 0;
         if (argc < 3 || !strcmp(argv[2], "v2"))

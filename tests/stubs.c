@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "airplay.h"
+#include "bt.h"
 #include "bt_ui.h"
 #include "cover.h"
 #include "font.h"
@@ -16,6 +17,7 @@
 
 int stub_switches;
 bool stub_cover_on;
+bool stub_session;
 unsigned stub_cover_serial;
 bool stub_gesture;
 bool stub_bt_working;
@@ -25,11 +27,20 @@ int stub_ndevs = 2;
 bool stub_bt_v1;
 bool stub_follow;
 bool stub_bt_only;
+int stub_bt_rows;
 int stub_vol = -1;
+bool stub_remote;
+int stub_remotes;
+char stub_remote_cmd[16];
+int stub_clients;
+char stub_sender[64];
+char stub_last_dev[32];
 static bool set_v1[2];
 static bool was_set[2];
 
 static const uint8_t cover_bytes[16];
+bool stub_timed;
+double stub_pos;
 static struct meta_now now = { .title = "Title", .artist = "Artist" };
 
 const char *airplay_get(const char *dev)
@@ -68,6 +79,7 @@ int airplay_devices(struct airplay_dev *out, int max)
         strcpy(out[i].id, ids[k]);
         strcpy(out[i].name, ids[k]);
         out[i].bt = k > 0;
+        out[i].clients = k == 0 ? stub_clients : 0;
     }
     return n;
 }
@@ -104,12 +116,20 @@ const uint8_t *meta_cover(size_t *len, unsigned *serial)
 
 const char *meta_last_device(void)
 {
-    return "";
+    return stub_last_dev;
+}
+const char *meta_sender(const char *id)
+{
+    (void)id;
+    return stub_sender;
 }
 
 const struct meta_now *meta_now(void)
 {
-    return stub_cover_on ? &now : NULL;
+    now.remote = stub_remote;
+    now.has_elapsed = stub_timed;
+    now.duration = stub_timed ? 200 : 0;
+    return stub_cover_on || stub_session ? &now : NULL;
 }
 
 const struct meta_now *meta_device(const char *id)
@@ -123,6 +143,13 @@ bool meta_select(const char *id)
     stub_selects++;
     snprintf(stub_selected, sizeof(stub_selected), "%s", id);
     return stub_cover_on;
+}
+
+bool meta_pick(const char *id)
+{
+    stub_selects++;
+    snprintf(stub_selected, sizeof(stub_selected), "%s", id);
+    return stub_cover_on || stub_session;
 }
 
 enum meta_host meta_host_kind(const struct meta_now *n)
@@ -146,13 +173,14 @@ const char *meta_host_label(const struct meta_now *n)
 double meta_position(const struct meta_now *n)
 {
     (void)n;
-    return 0;
+    return stub_pos;
 }
 
 bool meta_remote(const char *cmd)
 {
-    (void)cmd;
-    return false;
+    stub_remotes++;
+    snprintf(stub_remote_cmd, sizeof(stub_remote_cmd), "%s", cmd);
+    return true;
 }
 
 // An 8x8 black RGB565 cover, freed by home.c
@@ -197,6 +225,49 @@ bool gesture_long_press(void)
     return g;
 }
 
+#ifdef SP_TEST_REAL_BT_UI
+// bt_ui.c itself runs, the bt-device-ctl layer under it is faked
+int bt_paired(struct bt_dev *out, int max)
+{
+    int n = max < stub_bt_rows ? max : stub_bt_rows;
+
+    for (int i = 0; i < n; i++) {
+        snprintf(out[i].mac, sizeof(out[i].mac), "00:00:00:00:00:0%c", (char)('0' + i % 10));
+        snprintf(out[i].name, sizeof(out[i].name), "Speaker %d", i);
+        out[i].connected = i == 0;
+    }
+    return n;
+}
+
+int bt_found(struct bt_dev *out, int max)
+{
+    (void)out;
+    (void)max;
+    return 0;
+}
+
+enum bt_pair bt_pair_state(const char *mac, int *step)
+{
+    (void)mac;
+    *step = 0;
+    return BT_PAIR_NONE;
+}
+
+void bt_run(const char *cmd, const char *arg)
+{
+    (void)cmd;
+    (void)arg;
+}
+
+void bt_cancel(void)
+{
+}
+
+bool bt_busy(void)
+{
+    return false;
+}
+#else
 void bt_ui_init(lv_obj_t *home)
 {
     (void)home;
@@ -224,3 +295,4 @@ bool bt_ui_working(void)
 {
     return stub_bt_working;
 }
+#endif

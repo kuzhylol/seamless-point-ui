@@ -42,30 +42,42 @@
 #define NOW_TIME_Y 80
 // New track text waits this long for its cover, the art is only resent when it changes
 #define NOW_TEXT_WAIT_MS 2000
-// Previous and next beside the cover, 8 px extra touch margin: 52 px targets
-#define NOW_SIDE_DX 82
-#define NOW_SIDE_SIZE 36
-#define NOW_SIDE_PAD 8
-// Filled play at the bottom, ends 116 px from the centre
-#define NOW_PLAY_Y 92
-#define NOW_PLAY_SIZE 48
+// Previous and next at the far left and right of the glass, 4 px extra touch margin.
+// A circle of radius 28 at (88, -20) ends 118 px from the centre, inside the 240 px panel.
+#define NOW_SIDE_DX 88
+#define NOW_SIDE_Y (-20)
+#define NOW_SIDE_SIZE 56
+#define NOW_SIDE_PAD 4
+// The cover may vanish this long between two tracks before the overlay hides
+#define NOW_GONE_MS 3000
+// Filled play at the bottom, centred under the bar (its top is 14 px below the bar), corners
+// 115 px from the centre. Touch margin below.
+#define NOW_PLAY_Y 96
+#define NOW_PLAY_SIZE 36
+#define NOW_PLAY_PAD 6
+// The bar and the times stay up this long when a new track has no position yet
+#define NOW_TIMED_GRACE_MS 3000
 
-// Idle content, moved up so the Bluetooth pill sits fully inside the circle
-#define IDLE_NAME_Y (-6)
-#define IDLE_IP_Y 20
-#define IDLE_DEVICES_Y 46
-#define IDLE_BT_Y 86
-// The pills are 9 px apart
-#define IDLE_PILL_PAD 4
+// Idle content, moved up to leave room for the two round buttons
+#define IDLE_NAME_Y (-20)
+#define IDLE_IP_Y 2
+// Round buttons 16 px apart, centres 46 px below the middle, ends at r 95 plus the caption at r 114
+#define IDLE_BTN_D 60
+#define IDLE_BTN_DX 38
+#define IDLE_BTN_Y 46
+#define IDLE_BTN_PAD 4
+#define IDLE_CAP_Y 85
+#define IDLE_RING_W 3
 
-// Logo mark: two rings open at the bottom, a small centre ring and a stem
-#define MARK_Y (-66)
-#define MARK_OUTER 84
-#define MARK_INNER 52
-#define MARK_RING_W 8
-#define MARK_DOT 18
-#define MARK_GAP 28
-
+// Logo mark: a full ring, an open ring with round ends and a solid dot, one flat grey
+#define MARK_Y (-72)
+#define MARK_OUTER 76
+#define MARK_MID 44
+#define MARK_RING_W 7
+#define MARK_DOT 16
+// Angle between the arc ends of the middle ring, the round caps leave a 12 px chord between their tips
+#define MARK_GAP 62
+#define MARK_COLOR 0xB8B8B0
 static lv_obj_t *pager_scr;
 static lv_obj_t *scr;
 static lv_obj_t *content;
@@ -81,13 +93,17 @@ static lv_obj_t *host_lbl;
 static lv_obj_t *ctrl_row[3];
 static lv_obj_t *play_lbl;
 static lv_obj_t *ip_lbl;
-static lv_obj_t *btn_lbl;
+static lv_obj_t *dev_btn;
+static lv_obj_t *bt_btn;
+static lv_obj_t *dev_cap;
 static lv_timer_t *timer;
 static struct airplay_dev devs[AIRPLAY_DEV_MAX];
 static int ndevs;
 static uint32_t last_refresh;
 // The cover overlay is wanted, it shows while a cover exists
 static bool cover_on;
+// Opened by home_cover_open() without a cover yet
+static bool cover_bare;
 static unsigned cover_serial;
 // Cover serial when the text was last shown, and since when newer text waits
 static unsigned text_cover_serial;
@@ -95,47 +111,40 @@ static uint32_t text_wait_at;
 static bool text_waiting;
 static uint8_t *cover_px;
 static lv_image_dsc_t cover_dsc;
-
-static void ring_create(int32_t size, int32_t width, int32_t gap)
-{
-    lv_obj_t *a = lv_arc_create(content);
-
-    lv_obj_set_size(a, size, size);
-    lv_obj_align(a, LV_ALIGN_CENTER, 0, MARK_Y);
-    // 90 degrees is the bottom, leave the gap there
-    lv_arc_set_bg_angles(a, 90 + gap / 2, 90 - gap / 2);
-    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(a, lv_color_hex(TH_TEXT_2), LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
-    lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
-}
+// Since when the cover is gone while the old one still shows, 0 when it is not
+static uint32_t gone_at;
+// Since when the source tells no position and length, 0 while it does
+static uint32_t untimed_at;
 
 static void mark_create(void)
 {
+    lv_obj_t *outer = lv_obj_create(content);
+    lv_obj_t *mid = lv_arc_create(content);
     lv_obj_t *dot = lv_obj_create(content);
-    lv_obj_t *stem = lv_obj_create(content);
-
-    ring_create(MARK_OUTER, MARK_RING_W, MARK_GAP);
-    ring_create(MARK_INNER, MARK_RING_W - 1, MARK_GAP + 10);
-
+    lv_obj_remove_style_all(outer);
+    lv_obj_set_size(outer, MARK_OUTER, MARK_OUTER);
+    lv_obj_align(outer, LV_ALIGN_CENTER, 0, MARK_Y);
+    lv_obj_set_style_radius(outer, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(outer, MARK_RING_W, 0);
+    lv_obj_set_style_border_color(outer, lv_color_hex(MARK_COLOR), 0);
+    lv_obj_remove_flag(outer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(mid, MARK_MID, MARK_MID);
+    lv_obj_align(mid, LV_ALIGN_CENTER, 0, MARK_Y);
+    // 90 degrees is the bottom, leave the gap there
+    lv_arc_set_bg_angles(mid, 90 + MARK_GAP / 2, 90 - MARK_GAP / 2);
+    lv_obj_remove_flag(mid, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(mid, MARK_RING_W, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(mid, lv_color_hex(MARK_COLOR), LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(mid, true, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(mid, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_opa(mid, LV_OPA_TRANSP, LV_PART_KNOB);
     lv_obj_remove_style_all(dot);
     lv_obj_set_size(dot, MARK_DOT, MARK_DOT);
     lv_obj_align(dot, LV_ALIGN_CENTER, 0, MARK_Y);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(dot, 5, 0);
-    lv_obj_set_style_border_color(dot, lv_color_hex(TH_TEXT_2), 0);
-
-    // From the centre ring down through both gaps
-    lv_obj_remove_style_all(stem);
-    lv_obj_set_size(stem, 6, MARK_OUTER / 2 - MARK_DOT / 2 + 2);
-    lv_obj_align(stem, LV_ALIGN_TOP_MID, 0, 120 + MARK_Y + MARK_DOT / 2 - 1);
-    lv_obj_set_style_radius(stem, 3, 0);
-    lv_obj_set_style_bg_opa(stem, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(stem, lv_color_hex(TH_TEXT_2), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(MARK_COLOR), 0);
 }
-
 static void refresh(void)
 {
     char ip[INET_ADDRSTRLEN];
@@ -146,19 +155,45 @@ static void refresh(void)
     else
         lv_label_set_text(ip_lbl, "No network");
 
-    // A note in front while anyone streams to a device over AirPlay
+    // An accent ring while anyone streams to a device over AirPlay
     bool on_air = false;
+    bool bt_on = false;
+    int32_t ring = 0;
+    int32_t bt_ring = 0;
+    char cap[16];
 
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         on_air |= devs[i].clients > 0;
-    if (n == 1)
-        lv_label_set_text_fmt(btn_lbl, "%s1 device  " LV_SYMBOL_RIGHT, on_air ? LV_SYMBOL_AUDIO " " : "");
-    else if (n > 1)
-        lv_label_set_text_fmt(btn_lbl, "%s%d devices  " LV_SYMBOL_RIGHT, on_air ? LV_SYMBOL_AUDIO " " : "", n);
+        bt_on |= devs[i].bt;
+    }
+    if (on_air)
+        ring = IDLE_RING_W;
+    if (lv_obj_get_style_border_width(dev_btn, 0) != ring)
+        lv_obj_set_style_border_width(dev_btn, ring, 0);
+    // The same ring on Bluetooth while a speaker is connected
+    if (bt_on)
+        bt_ring = IDLE_RING_W;
+    if (lv_obj_get_style_border_width(bt_btn, 0) != bt_ring)
+        lv_obj_set_style_border_width(bt_btn, bt_ring, 0);
+    // The device count rides in the caption under the button
+    if (n < 1)
+        snprintf(cap, sizeof(cap), "Devices");
     else
-        lv_label_set_text(btn_lbl, "Devices  " LV_SYMBOL_RIGHT);
+        snprintf(cap, sizeof(cap), n == 1 ? "%d device" : "%d devices", n);
+    if (strcmp(lv_label_get_text(dev_cap), cap))
+        lv_label_set_text(dev_cap, cap);
 }
-
+// Detach first so LVGL never draws a freed buffer
+static void cover_drop(void)
+{
+    lv_image_set_src(cover_img, NULL);
+    lv_image_cache_drop(&cover_dsc);
+    free(cover_px);
+    cover_px = NULL;
+    gone_at = 0;
+    // No glow of an earlier cover behind an empty art area
+    lv_obj_set_style_bg_image_src(now_view, grad_idle(), 0);
+}
 // Decode a new cover into cover_dsc, or drop it when nothing plays
 static void cover_update(void)
 {
@@ -171,16 +206,28 @@ static void cover_update(void)
     if (s == cover_serial)
         return;
     cover_serial = s;
+    // Between two tracks the cover is gone for a moment: the old one stays, the next one replaces it
+    if (!data && cover_px && cover_on) {
+        if (!gone_at)
+            gone_at = lv_tick_get() ? lv_tick_get() : 1;
+        return;
+    }
     px = data ? cover_decode(data, len, NOW_COVER_BOX, &w, &h) : NULL;
-    // Detach first so LVGL never draws a freed buffer
-    lv_image_set_src(cover_img, NULL);
-    lv_image_cache_drop(&cover_dsc);
-    free(cover_px);
+    // A cover that cannot be decoded keeps the old one for the grace as well
+    if (data && !px && cover_px && cover_on) {
+        if (!gone_at)
+            gone_at = lv_tick_get() ? lv_tick_get() : 1;
+        return;
+    }
+    cover_drop();
     cover_px = px;
     if (px) {
-        // The background glows in the cover's colour
-        const struct grad_spot glow = { 0, -60, 200, grad_cover_tint(px, w, h), 100 };
-        const lv_image_dsc_t *bg = grad_get(GRAD_NOW, &glow, 1);
+        // The idle background, glowing in the cover's colour on top
+        struct grad_spot glow[GRAD_IDLE_SPOTS + 1];
+        const lv_image_dsc_t *bg;
+        memcpy(glow, grad_idle_glow, sizeof(grad_idle_glow));
+        glow[GRAD_IDLE_SPOTS] = (struct grad_spot){ 0, -60, 200, grad_cover_tint(px, w, h), 100 };
+        bg = grad_get(GRAD_NOW, glow, GRAD_IDLE_SPOTS + 1);
 
         cover_dsc.header.w = (uint32_t)w;
         cover_dsc.header.h = (uint32_t)h;
@@ -212,19 +259,33 @@ static void time_fmt(char *out, size_t n, const char *sign, int s)
         snprintf(out, n, "%s%d:%02d", sign, s / 60, s % 60);
 }
 
+static void ctrl_sync(lv_obj_t *b, bool on)
+{
+    if (lv_obj_has_state(b, LV_STATE_DISABLED) == on)
+        lv_obj_set_state(b, LV_STATE_DISABLED, !on);
+}
 static void now_update(void)
 {
     const struct meta_now *n = meta_now();
     const char *sym;
-    bool timed;
+    bool timed, hold;
     int32_t v = 0;
     char el[16] = "", rem[16] = "";
 
     if (!n)
         return;
-    // No bar and no times until the source tells the position and length
+    // The bar stays where it is drawn and only its value moves. A new track has no position
+    // for a moment: bar and times keep their place for a grace, and the bar rewinds.
+    // Without a position for longer (a stream) they hide.
     timed = n->has_elapsed && n->duration > 0;
-    lv_obj_set_flag(bar, LV_OBJ_FLAG_HIDDEN, !timed);
+    if (timed) {
+        untimed_at = 0;
+    } else if (!untimed_at) {
+        untimed_at = lv_tick_get() ? lv_tick_get() : 1;
+    }
+    hold = !timed && lv_tick_elaps(untimed_at) < NOW_TIMED_GRACE_MS;
+    if (lv_obj_has_flag(bar, LV_OBJ_FLAG_HIDDEN) != (!timed && !hold))
+        lv_obj_set_flag(bar, LV_OBJ_FLAG_HIDDEN, !timed && !hold);
     if (timed) {
         double pos = meta_position(n);
 
@@ -236,8 +297,10 @@ static void now_update(void)
     }
     if (lv_bar_get_value(bar) != v)
         lv_bar_set_value(bar, v, LV_ANIM_OFF);
-    label_sync(elapsed_lbl, el);
-    label_sync(remain_lbl, rem);
+    if (!hold) {
+        label_sync(elapsed_lbl, el);
+        label_sync(remain_lbl, rem);
+    }
     // A new cover first, then its text
     if (strcmp(lv_label_get_text(title_lbl), n->title) || strcmp(lv_label_get_text(artist_lbl), n->artist)) {
         if (!text_waiting) {
@@ -255,7 +318,7 @@ static void now_update(void)
         text_cover_serial = cover_serial;
     }
     for (int i = 0; i < 3; i++)
-        lv_obj_set_flag(ctrl_row[i], LV_OBJ_FLAG_HIDDEN, !n->remote);
+        ctrl_sync(ctrl_row[i], n->remote);
     sym = n->paused ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE;
     if (strcmp(lv_label_get_text(play_lbl), sym))
         lv_label_set_text(play_lbl, sym);
@@ -264,8 +327,15 @@ static void now_update(void)
 // Now playing overlay on LVGL's top layer, above whatever screen is loaded
 static void view_update(void)
 {
-    bool show_now = cover_on && cover_px;
+    bool show_now;
 
+    if (gone_at && lv_tick_elaps(gone_at) >= NOW_GONE_MS)
+        cover_drop();
+    // Opened before its cover arrived: an empty art area on the plain background while the
+    // session lasts. Once the cover shows, the usual rules apply.
+    if (cover_px || !meta_now())
+        cover_bare = false;
+    show_now = cover_on && (cover_px || cover_bare);
     if (show_now == lv_obj_has_flag(now_view, LV_OBJ_FLAG_HIDDEN))
         lv_obj_set_flag(now_view, LV_OBJ_FLAG_HIDDEN, !show_now);
 }
@@ -336,8 +406,7 @@ static lv_obj_t *ctrl_create(int32_t x, int32_t y, int32_t size, lv_color_t bg, 
                              const char *cmd)
 {
     lv_obj_t *b = th_pill(now_view, sym, size, size, x, y, bg, fg, on_remote, (void *)cmd);
-
-    lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_state(b, LV_STATE_DISABLED);
     return b;
 }
 
@@ -358,8 +427,7 @@ static void now_create(void)
     now_view = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(now_view);
     lv_obj_set_size(now_view, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_color(now_view, lv_color_hex(TH_BG), 0);
-    lv_obj_set_style_bg_opa(now_view, LV_OPA_COVER, 0);
+    th_screen_bg(now_view);
     lv_obj_remove_flag(now_view, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(now_view, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(now_view, on_cover_tap, LV_EVENT_SHORT_CLICKED, NULL);
@@ -398,14 +466,17 @@ static void now_create(void)
     th_name(host_lbl, "sender");
     artist_lbl = now_label(NOW_ARTIST_Y, 150, lv_color_hex(TH_TEXT_2));
 
-    // DACP remote control, shown when the source advertises it
+    // DACP remote control, greyed until the source advertises it
     side = lv_color_mix(lv_color_white(), lv_color_hex(TH_BG), LV_OPA_10);
-    ctrl_row[0] = ctrl_create(-NOW_SIDE_DX, NOW_COVER_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_PREV, "previtem");
+    ctrl_row[0] = ctrl_create(-NOW_SIDE_DX, NOW_SIDE_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_PREV, "previtem");
     ctrl_row[1] = ctrl_create(0, NOW_PLAY_Y, NOW_PLAY_SIZE, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, LV_SYMBOL_PAUSE,
                               "playpause");
-    ctrl_row[2] = ctrl_create(NOW_SIDE_DX, NOW_COVER_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_NEXT, "nextitem");
+    ctrl_row[2] = ctrl_create(NOW_SIDE_DX, NOW_SIDE_Y, NOW_SIDE_SIZE, side, TH_TEXT, LV_SYMBOL_NEXT, "nextitem");
     lv_obj_set_ext_click_area(ctrl_row[0], NOW_SIDE_PAD);
     lv_obj_set_ext_click_area(ctrl_row[2], NOW_SIDE_PAD);
+    lv_obj_set_ext_click_area(ctrl_row[1], NOW_PLAY_PAD);
+    lv_obj_set_style_text_font(lv_obj_get_child(ctrl_row[0], 0), TH_FONT_LABEL, 0);
+    lv_obj_set_style_text_font(lv_obj_get_child(ctrl_row[2], 0), TH_FONT_LABEL, 0);
     play_lbl = lv_obj_get_child(ctrl_row[1], 0);
     lv_obj_set_style_text_font(play_lbl, TH_FONT_LABEL, 0);
     th_name(ctrl_row[0], "prev");
@@ -415,15 +486,11 @@ static void now_create(void)
 
 void home_init(lv_obj_t *pager)
 {
-    // Brand violet from the top left, AirPlay cyan from the bottom right
-    static const struct grad_spot idle_glow[] = { { -70, -80, 170, TH_PRIMARY, 18 }, { 80, 90, 150, TH_AP2, 10 } };
     lv_obj_t *b;
 
     pager_scr = pager;
     scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_image_src(scr, grad_get(GRAD_IDLE, idle_glow, 2), 0);
+    th_screen_bg(scr);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     // Idle content. Presses bubble to scr.
@@ -439,15 +506,23 @@ void home_init(lv_obj_t *pager)
     th_label(content, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, IDLE_NAME_Y);
     ip_lbl = th_label(content, "", TH_FONT_BODY, TH_TEXT_2, 0, IDLE_IP_Y);
 
-    // Both buttons stay inside the circle at their height, the margins must not overlap
-    b = th_pill(content, "", 124, 30, 0, IDLE_DEVICES_Y, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_devices, NULL);
-    lv_obj_set_ext_click_area(b, IDLE_PILL_PAD);
+    // Both round buttons and their captions stay inside the circle, the touch margins must not overlap
+    b = th_pill(content, LV_SYMBOL_AUDIO, IDLE_BTN_D, IDLE_BTN_D, -IDLE_BTN_DX, IDLE_BTN_Y, lv_color_hex(TH_PRIMARY),
+                TH_ON_ACCENT, on_devices, NULL);
+    dev_btn = b;
+    lv_obj_set_style_text_font(b, TH_FONT_ICON, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(TH_AP2), 0);
+    lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "devices");
-    btn_lbl = lv_obj_get_child(b, 0);
-    b = th_pill(content, LV_SYMBOL_BLUETOOTH " Bluetooth", 124, 32, 0, IDLE_BT_Y, lv_color_hex(TH_SURFACE_HI),
-                TH_TEXT, on_bluetooth, NULL);
-    lv_obj_set_ext_click_area(b, IDLE_PILL_PAD);
+    dev_cap = th_label(content, "Devices", TH_FONT_CAPTION, TH_TEXT_2, -IDLE_BTN_DX, IDLE_CAP_Y);
+    b = th_pill(content, LV_SYMBOL_BLUETOOTH, IDLE_BTN_D, IDLE_BTN_D, IDLE_BTN_DX, IDLE_BTN_Y,
+                lv_color_hex(TH_SURFACE_HI), TH_BT, on_bluetooth, NULL);
+    bt_btn = b;
+    lv_obj_set_style_text_font(b, TH_FONT_ICON, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(TH_BT), 0);
+    lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "bluetooth");
+    th_label(content, "Bluetooth", TH_FONT_CAPTION, TH_TEXT_2, IDLE_BTN_DX, IDLE_CAP_Y);
     // Long press anywhere also opens Bluetooth
     lv_obj_add_event_cb(scr, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 
@@ -480,12 +555,19 @@ void home_back(lv_dir_t swipe)
 void home_cover_show(bool on)
 {
     cover_on = on;
+    if (!on)
+        cover_bare = false;
     // A device just picked with meta_select() shows its own cover at once
     if (on)
         cover_update();
     view_update();
 }
 
+void home_cover_open(void)
+{
+    cover_bare = true;
+    home_cover_show(true);
+}
 bool home_cover_visible(void)
 {
     return !lv_obj_has_flag(now_view, LV_OBJ_FLAG_HIDDEN);

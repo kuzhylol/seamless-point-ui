@@ -16,6 +16,9 @@ bool home_has_cover(void);
 // Show or close the now playing overlay. It sits above every screen, put the active
 // device's screen under it first. It hides by itself when the cover goes away.
 void home_cover_show(bool on);
+// Same as home_cover_show(true), also before the cover arrives: the device picked with
+// meta_pick() shows with an empty art area while its session is open, the art fills in
+void home_cover_open(void);
 bool home_cover_visible(void);
 
 #endif /* SP_HOME_H */

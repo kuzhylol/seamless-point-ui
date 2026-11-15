@@ -17,12 +17,16 @@
 #define SP_VOL_WIDTH 14
 // Everything below stays inside the ramp's inner circle (r = 100)
 #define SP_CHIP_Y (-78)
+// Same spinner as the Bluetooth scan, at the top in place of the transport chip while switching
+#define SP_SPIN 18
 #define SP_NAME_Y (-50)
 #define SP_NAME_W 150
 #define SP_HERO_Y (-6)
 #define SP_CONN_Y 28
 // The sender's name in the streaming chip ends in dots, the chip stays inside r 100
 #define SP_CONN_TEXT_W 150
+// Touch margin around the 22 px chip
+#define SP_CONN_PAD 6
 // AirPlay version: one button, two segments, any tap toggles
 #define SP_SEG_W 128
 #define SP_SEG_H 34
@@ -39,6 +43,8 @@
 #define SP_GESTURE_MS 50
 // Back to the idle screen from any screen after this long without touch
 #define SP_IDLE_MS 15000
+// Back to the devices from the Bluetooth screens after this long without touch
+#define SP_BT_IDLE_MS 45000
 // A client counts once connected this many polls in a row: Apple devices open short
 // status connections to every AirPlay receiver they see
 #define SP_CLIENT_POLLS 4
@@ -62,12 +68,17 @@ struct tile {
     lv_obj_t *vol_lbl;
     lv_obj_t *pct;
     lv_obj_t *btn;
-    // "Switching..." across the control
+    // The pill's own label, kept empty and hidden: the segments say it all
     lv_obj_t *lbl;
+    // Version the control shows, it only moves once a switch is done
+    bool shown_v1;
+    bool shown_set;
     // Accent highlight under the active segment, 0 left (AirPlay 2), 1 right (classic), -1 unset
     lv_obj_t *thumb;
     int thumb_pos;
     lv_obj_t *seg[2];
+    lv_obj_t *chip;
+    lv_obj_t *spin;
     lv_obj_t *conn;
     // Chip text last set, the label's own text ends in dots when cut
     char conn_text[112];
@@ -105,17 +116,19 @@ static uint32_t focus_at;
 static bool focused;
 // The timeout fired and nothing was touched since
 static bool timed_out;
-// Device being switched at the last poll, its toast follows when the switch is done
-static char switching_id[sizeof(tiles[0].dev.id)];
 
 static bool is_v1(const char *id)
 {
     return !strcmp(airplay_get(id), "v1");
 }
 
-static uint32_t accent_of(const char *id)
+static bool tile_v1(const struct tile *t)
 {
-    return is_v1(id) ? TH_AP1 : TH_AP2;
+    return t->shown_set ? t->shown_v1 : is_v1(t->dev.id);
+}
+static uint32_t accent_of(const struct tile *t)
+{
+    return tile_v1(t) ? TH_AP1 : TH_AP2;
 }
 
 // Volume in the centre, "--" without hardware volume. Only on change, a new text redraws.
@@ -175,31 +188,17 @@ static void style_sync(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t 
         lv_obj_set_local_style_prop(obj, prop, (lv_style_value_t){ .color = c }, sel);
 }
 
-// Soft glow of the device's accent from the top, set again after an AirPlay switch.
-// It ends above the grey "%" in the centre.
-static void tile_bg(struct tile *t)
-{
-    uint32_t a = accent_of(t->dev.id);
-    const struct grad_spot spots[] = { { 0, -150, 140, a, 22 }, { 0, 160, 120, a, 10 } };
-    const lv_image_dsc_t *d = grad_get(is_v1(t->dev.id) ? GRAD_AP1 : GRAD_AP2, spots, 2);
 
-    if (d && lv_obj_get_style_bg_image_src(t->obj, 0) != d)
-        lv_obj_set_style_bg_image_src(t->obj, d, 0);
-}
-
-// Who streams: the sender's kind and name from the handshake, else just AirPlay
+// Who streams: the sender's own name as it announced it, kept across tracks, else Connected
 static void conn_text(const struct tile *t, char *text, size_t n)
 {
     const struct meta_now *m = meta_device(t->dev.id);
-
-    if (t->dev.clients > 1)
-        snprintf(text, n, LV_SYMBOL_AUDIO "  %d streaming", t->dev.clients);
-    else if (m)
-        snprintf(text, n, "%s  %s", th_host_icon(meta_host_kind(m)), meta_host_label(m));
+    const char *name = meta_sender(t->dev.id);
+    if (*name)
+        snprintf(text, n, "%s  %s", m ? th_host_icon(meta_host_kind(m)) : LV_SYMBOL_AUDIO, name);
     else
-        snprintf(text, n, LV_SYMBOL_AUDIO "  AirPlay");
+        snprintf(text, n, LV_SYMBOL_AUDIO "  Connected");
 }
-
 static void thumb_x_cb(void *obj, int32_t v)
 {
     lv_obj_set_x(obj, v);
@@ -238,13 +237,19 @@ static void thumb_move(struct tile *t, int pos)
 static void tile_refresh(struct tile *t)
 {
     const char *busy = airplay_busy();
-    bool v1 = is_v1(t->dev.id);
     bool mine = busy && !strcmp(busy, t->dev.id);
-    lv_color_t accent = lv_color_hex(accent_of(t->dev.id));
+    bool v1;
+    lv_color_t accent;
     char text[sizeof(t->conn_text)];
 
+    // airplay.conf changes at the tap, the control follows only when the switch is done
+    if (!mine || !t->shown_set) {
+        t->shown_v1 = is_v1(t->dev.id);
+        t->shown_set = true;
+    }
+    v1 = t->shown_v1;
+    accent = lv_color_hex(accent_of(t));
     style_sync(t->vol, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, accent);
-    tile_bg(t);
     // Someone streams to this device over AirPlay
     hidden_sync(t->conn, t->dev.clients <= 0);
     conn_text(t, text, sizeof(text));
@@ -252,20 +257,27 @@ static void tile_refresh(struct tile *t)
         snprintf(t->conn_text, sizeof(t->conn_text), "%s", text);
         th_chip_set(t->conn, text, TH_SUCCESS);
     }
-    // The accent thumb under the active segment, dark text on it
-    thumb_move(t, v1 ? 1 : 0);
-    style_sync(t->thumb, LV_STYLE_BG_COLOR, 0, accent);
+    // The accent thumb under the active segment, dark text on it. While this device
+    // switches there is no highlight, it shows up on the new side once the switch is done.
+    if (mine) {
+        // Unset, so it jumps in place instead of sliding from the old side
+        t->thumb_pos = -1;
+    } else {
+        thumb_move(t, v1 ? 1 : 0);
+        style_sync(t->thumb, LV_STYLE_BG_COLOR, 0, accent);
+    }
     hidden_sync(t->thumb, mine);
+    // The spinner takes the chip's place while this device switches, in the colour it goes to
+    if (mine)
+        style_sync(t->spin, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, lv_color_hex(v1 ? TH_AP2 : TH_AP1));
+    hidden_sync(t->spin, !mine);
+    hidden_sync(t->chip, mine);
     for (int i = 0; i < 2; i++) {
-        bool on = (i == 1) == v1;
+        bool on = !mine && (i == 1) == v1;
 
-        hidden_sync(t->seg[i], mine);
         style_sync(lv_obj_get_child(t->seg[i], 0), LV_STYLE_TEXT_COLOR, 0,
                    lv_color_hex(on ? TH_ON_ACCENT : TH_TEXT_2));
     }
-    hidden_sync(t->lbl, !mine);
-    // "Switching..." in the colour of the version it goes to
-    style_sync(t->lbl, LV_STYLE_TEXT_COLOR, 0, lv_color_hex(mine ? TH_WARNING : TH_TEXT));
     // One switch at a time
     if (busy)
         lv_obj_add_state(t->btn, LV_STATE_DISABLED);
@@ -377,9 +389,6 @@ static void on_switch(lv_event_t *e)
     if (airplay_set(t->dev.id, next) != 0) {
         LV_LOG_WARN("couldn't switch %s to %s", t->dev.id, next);
         th_toast(LV_SYMBOL_CLOSE, "Couldn't switch", TH_DANGER);
-    } else {
-        th_toast(LV_SYMBOL_REFRESH, strcmp(next, "v1") ? "To AirPlay 2..." : "To classic...",
-                 strcmp(next, "v1") ? TH_AP2 : TH_AP1);
     }
     for (int i = 0; i < ntiles; i++)
         tile_refresh(&tiles[i]);
@@ -404,6 +413,16 @@ static void on_tile_tap(lv_event_t *e)
         home_cover_show(true);
 }
 
+// A tap on the streaming chip opens the cover overlay of that device, with or without art yet
+static void on_chip_tap(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+    lv_indev_t *in = lv_indev_active();
+    if (in && lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
+        return;
+    if (meta_pick(t->dev.id))
+        home_cover_open();
+}
 // The highlight sits under the segments, so it is created first
 static lv_obj_t *thumb_create(lv_obj_t *btn)
 {
@@ -444,9 +463,18 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes
-    th_name(th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH "  Bluetooth" : LV_SYMBOL_USB "  USB",
-                    t->dev.bt ? TH_BT : TH_USB, false, 0, SP_CHIP_Y),
-            "transport");
+    t->chip = th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH "  Bluetooth" : LV_SYMBOL_USB "  USB",
+                      t->dev.bt ? TH_BT : TH_USB, false, 0, SP_CHIP_Y);
+    th_name(t->chip, "transport");
+    t->spin = lv_spinner_create(tile);
+    lv_obj_set_size(t->spin, SP_SPIN, SP_SPIN);
+    lv_obj_align(t->spin, LV_ALIGN_CENTER, 0, SP_CHIP_Y);
+    lv_obj_remove_flag(t->spin, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(t->spin, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(t->spin, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(t->spin, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
+    lv_obj_add_flag(t->spin, LV_OBJ_FLAG_HIDDEN);
+    th_name(t->spin, "switch-spinner");
 
     name = th_label(tile, t->dev.name, TH_FONT_TITLE, TH_TEXT, 0, SP_NAME_Y);
     lv_obj_set_width(name, SP_NAME_W);
@@ -468,17 +496,20 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
 
     t->conn = th_chip(tile, "", TH_SUCCESS, false, 0, SP_CONN_Y);
     th_name(t->conn, "streaming");
+    lv_obj_add_flag(t->conn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(t->conn, SP_CONN_PAD);
+    lv_obj_add_event_cb(t->conn, on_chip_tap, LV_EVENT_SHORT_CLICKED, t);
     // Sender names are UTF-8 ("Oleh’s iPhone"), one line
     conn_lbl = lv_obj_get_child(t->conn, -1);
     lv_obj_set_style_text_font(conn_lbl, font_small(), 0);
     lv_obj_set_style_max_width(conn_lbl, SP_CONN_TEXT_W, 0);
     lv_label_set_long_mode(conn_lbl, LV_LABEL_LONG_MODE_DOTS);
 
-    t->btn = th_pill(tile, "Switching...", SP_SEG_W, SP_SEG_H, 0, SP_SEG_Y, lv_color_hex(TH_SURFACE), TH_TEXT,
+    t->btn = th_pill(tile, "", SP_SEG_W, SP_SEG_H, 0, SP_SEG_Y, lv_color_hex(TH_SURFACE), TH_TEXT,
                      on_switch, t);
     th_name(t->btn, "airplay-switch");
     t->lbl = lv_obj_get_child(t->btn, 0);
-    lv_obj_set_style_text_font(t->lbl, TH_FONT_CAPTION, 0);
+    lv_obj_add_flag(t->lbl, LV_OBJ_FLAG_HIDDEN);
     t->thumb = thumb_create(t->btn);
     t->thumb_pos = -1;
     t->seg[0] = segment_create(t->btn, 0);
@@ -513,7 +544,7 @@ static void dots_update(void)
     static uint32_t last_accent;
     int n = ntiles > 1 ? ntiles : 0;
     int act = active_index();
-    uint32_t accent = act < ntiles ? accent_of(tiles[act].dev.id) : TH_AP2;
+    uint32_t accent = act < ntiles ? accent_of(&tiles[act]) : TH_AP2;
     // The active dot is a wider pill in its device's accent
     int32_t x = -((n - 1) * (SP_DOT + SP_DOT_GAP) + SP_DOT_ACTIVE) / 2;
 
@@ -645,6 +676,7 @@ static void clients_track(struct airplay_dev *devs, int n)
             id_copy(focus_id, devs[j].id);
             id_copy(recent_id, devs[j].id);
             fprintf(stderr, "seamless-point-ui: new AirPlay client on %s\n", devs[j].id);
+            dim_wake();
         }
     }
     nseen = 0;
@@ -692,24 +724,6 @@ static void timeout_show(void)
         home_cover_show(true);
 }
 
-// A switch that just finished: its receiver is up again
-static void switch_track(void)
-{
-    const char *busy = airplay_busy();
-
-    if (busy) {
-        id_copy(switching_id, busy);
-        return;
-    }
-    if (!switching_id[0])
-        return;
-    if (is_v1(switching_id))
-        th_toast(LV_SYMBOL_OK, "Classic ready", TH_AP1);
-    else
-        th_toast(LV_SYMBOL_OK, "AirPlay 2 ready", TH_AP2);
-    switching_id[0] = '\0';
-}
-
 static void poll_cb(lv_timer_t *timer)
 {
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
@@ -720,6 +734,12 @@ static void poll_cb(lv_timer_t *timer)
     if (devices_changed(devs, n) && !airplay_busy()) {
         if (++pending >= SP_DEBOUNCE) {
             pending = 0;
+            // A device plugged in or a speaker connected wakes the display
+            for (int j = 0; j < n; j++)
+                if (tile_of(devs[j].id) < 0) {
+                    dim_wake();
+                    break;
+                }
             tiles_build(devs, n);
         }
     } else {
@@ -731,6 +751,9 @@ static void poll_cb(lv_timer_t *timer)
                 tiles[i].dev.clients = devs[j].clients;
     // A new client brings its device to the front, except over the Bluetooth screens
     if (focus_id[0] && bt_ui_active()) {
+        focus_id[0] = '\0';
+    } else if (focus_id[0] && home_cover_visible() && !strcmp(focus_id, meta_last_device())) {
+        // The next track of the device whose cover is showing: it stays
         focus_id[0] = '\0';
     } else if (focus_id[0] && tile_of(focus_id) >= 0) {
         // The device itself, the cover comes back on the timeout
@@ -746,7 +769,7 @@ static void poll_cb(lv_timer_t *timer)
     // Not lv_display_trigger_activity(): that would also hold the screen off for touch
     if (focused && lv_tick_elaps(focus_at) > SP_IDLE_MS)
         focused = false;
-    if (lv_display_get_inactive_time(NULL) > SP_IDLE_MS && !focused) {
+    if (lv_display_get_inactive_time(NULL) > (bt_ui_active() ? SP_BT_IDLE_MS : SP_IDLE_MS) && !focused) {
         // A running scan, pairing or connect is waited on without touching: not idle
         if (bt_ui_active() && bt_ui_working()) {
             lv_display_trigger_activity(NULL);
@@ -760,7 +783,6 @@ static void poll_cb(lv_timer_t *timer)
     } else {
         timed_out = false;
     }
-    switch_track();
     // Also picks up AirPlay switches from the CLI and volume changes from clients
     for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);
@@ -803,8 +825,7 @@ void ui_create(lv_obj_t *scr)
     struct airplay_dev devs[AIRPLAY_DEV_MAX];
 
     th_init();
-    lv_obj_set_style_bg_color(scr, lv_color_hex(TH_BG), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    th_screen_bg(scr);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     tv = lv_tileview_create(scr);

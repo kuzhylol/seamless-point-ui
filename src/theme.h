@@ -62,6 +62,8 @@
 
 // Shared styles, call once before any other th_ function
 void th_init(void);
+// The common screen background: TH_BG with the idle glow, flat TH_BG when out of memory
+void th_screen_bg(lv_obj_t *obj);
 // Accent over TH_BG at pct percent
 lv_color_t th_tint(uint32_t accent, uint8_t pct);
 // Centred label at a centre offset

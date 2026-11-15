@@ -6,6 +6,7 @@
 // Knobs of the platform stubs in stubs.c
 extern int stub_switches;    // airplay_set() calls
 extern bool stub_cover_on;   // meta_cover() returns a cover
+extern bool stub_session;    // a sender's session is open: meta_pick() and meta_now() answer without a cover
 extern unsigned stub_cover_serial;
 extern bool stub_gesture;    // gesture_long_press() returns it once
 extern bool stub_bt_working; // the Bluetooth screens show and a scan runs
@@ -16,5 +17,14 @@ extern int stub_ndevs;       // devices airplay_devices() returns, at most 2
 extern bool stub_bt_v1;      // the Bluetooth device runs classic AirPlay
 extern bool stub_follow;     // airplay_set() changes what airplay_get() returns
 extern bool stub_bt_only;    // the only device is the Bluetooth one
+extern int stub_bt_rows;     // paired speakers bt_paired() returns, with the real bt_ui.c
+extern bool stub_remote;     // the cover's source has DACP remote control
+extern bool stub_timed;      // meta_now() tells position and length
+extern double stub_pos;      // meta_position() result
+extern int stub_remotes;     // meta_remote() calls
+extern char stub_remote_cmd[16]; // command of the last meta_remote()
+extern int stub_clients;     // clients of the USB device
+extern char stub_sender[64]; // meta_sender() result
+extern char stub_last_dev[32]; // meta_last_device() result
 extern int stub_vol;         // volume_get() result, -1 without hardware volume
 #endif /* SP_TEST_STUBS_H */

@@ -75,7 +75,9 @@ Environment variables:
 | `SP_UI_EVDEV` | `/dev/input/touch-round`, else autodetect | Touch device. `/dev/input/touch-round` is the udev link to the CST816S. Autodetect picks the first `/dev/input/eventN` with absolute X and `INPUT_PROP_DIRECT`, falls back to `/dev/input/event0` (logged as a fallback, may not be a touchscreen), else runs without input. |
 | `SP_UI_BACKLIGHT` | first `/sys/class/backlight/*` with levels, else none | Backlight used for dimming. It needs `max_brightness` above 1 and a writable `brightness`, else the UI dims with a black overlay. fbtft's on/off `fb_ili9340` (GPIO18, `max_brightness` 0) counts as none. |
 
-Dimming: after 30 s without touch the display goes to 20% brightness, never while the
+Timeouts: after 15 s without touch the UI shows the active device with the cover on top, or the idle
+screen without devices. On the Bluetooth screens that takes 45 s, a running scan, pairing or connect holds it off.
+Dimming: after 60 s without touch the display goes to 20% brightness, never while the
 now playing cover shows. A touch or the cover showing up brings it back to full brightness.
 The touch that wakes it is swallowed, so a tap on the dark display never presses a button.
 A running Bluetooth scan or pairing holds the dim off but doesn't wake a dimmed display.

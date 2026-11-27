@@ -106,6 +106,14 @@ static void send_item(int d, const char *type, const char *code, const char *tex
     poll_all();
 }
 
+static void write_raw(int d, const char *text)
+{
+    int fd = writer(d);
+    size_t n = strlen(text);
+    if (fd < 0 || write(fd, text, n) != (ssize_t)n)
+        fprintf(stderr, "write to %s failed\n", devs[d].id);
+    poll_all();
+}
 static void ssnc(int d, const char *code, const char *text)
 {
     send_item(d, "ssnc", code, text);
@@ -265,6 +273,11 @@ static int test(void)
     // f. The instance stops: its writer closes
     session(0, "192.168.1.22", NULL, "Kitchen iPad", "COVER-C");
     CHECK(cover_is("COVER-C"));
+    // A cover cut off by a writer that stopped, then the next writer's cover
+    write_raw(0, "<item><type>73736e63</type><code>50494354</code><length>9000</length>\n"
+                 "<data encoding=\"base64\">\n/9j/4AAQSkZJRgABAQ");
+    ssnc(0, "PICT", "COVER-C2");
+    CHECK(cover_is("COVER-C2"));
     CHECK(meta_host_kind(meta_device("usb")) == META_HOST_IPAD);
     writer_close(0);
     poll_all();

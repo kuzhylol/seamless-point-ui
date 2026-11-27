@@ -579,10 +579,13 @@ static void handle_item(struct pipe *p, const char *item)
     static const char tag[] = "<data encoding=\"base64\">";
     unsigned type, code, length;
     const char *it = strstr(item, "<item>");
-    const char *d, *e;
+    const char *d, *e, *next;
     uint8_t *data = NULL;
     size_t n = 0;
 
+    // An item cut off by a writer that stopped runs into the next one: that one counts
+    while (it && (next = strstr(it + 1, "<item>")))
+        it = next;
     if (!it || sscanf(it, "<item><type>%x</type><code>%x</code><length>%u</length>", &type, &code,
                       &length) != 3)
         return;

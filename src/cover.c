@@ -19,7 +19,7 @@ void cover_fit(int sw, int sh, int box, int *w, int *h)
 #if SP_UI_AVCODEC
 
 #include <libavcodec/avcodec.h>
-#include <libavutil/pixfmt.h>
+#include <libavutil/pixdesc.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,103 +43,127 @@ static int clamp8(int v)
     return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
-// One source pixel as RGB, BT.601. JPEG (yuvj) is full range, plain yuv is limited range.
-static int pixel(const AVFrame *f, int x, int y, int *r, int *g, int *b)
+static int to8(unsigned v, int depth)
 {
-    const uint8_t *p;
-    int Y, U, V, sx = 0, sy = 0;
-    bool full = true;
+    return depth >= 8 ? (int)(v >> (depth - 8)) : (int)(v * 255 / ((1u << depth) - 1));
+}
 
-    switch (f->format) {
-    case AV_PIX_FMT_YUV420P:
-        full = false;
-        /* fall through */
-    case AV_PIX_FMT_YUVJ420P:
-        sx = sy = 1;
-        break;
-    case AV_PIX_FMT_YUV422P:
-        full = false;
-        /* fall through */
-    case AV_PIX_FMT_YUVJ422P:
-        sx = 1;
-        break;
-    case AV_PIX_FMT_YUV444P:
-        full = false;
-        /* fall through */
-    case AV_PIX_FMT_YUVJ444P:
-        break;
-    case AV_PIX_FMT_GRAY8:
-        *r = *g = *b = f->data[0][y * f->linesize[0] + x];
-        return 0;
-    case AV_PIX_FMT_YA8:
-        p = f->data[0] + y * f->linesize[0] + x * 2;
-        *r = *g = *b = p[0] * p[1] / 255; // over black
-        return 0;
-    case AV_PIX_FMT_RGB24:
-        p = f->data[0] + y * f->linesize[0] + x * 3;
-        *r = p[0], *g = p[1], *b = p[2];
-        return 0;
-    case AV_PIX_FMT_RGBA:
-        p = f->data[0] + y * f->linesize[0] + x * 4;
-        *r = p[0] * p[3] / 255, *g = p[1] * p[3] / 255, *b = p[2] * p[3] / 255;
-        return 0;
-    case AV_PIX_FMT_PAL8: {
-        uint32_t c = ((const uint32_t *)f->data[1])[f->data[0][y * f->linesize[0] + x]];
-        int a = (int)(c >> 24);
+// Every RGB, YUV, grey and palette format of up to 16 bits, any chroma subsampling
+static bool readable(const AVPixFmtDescriptor *d)
+{
+    return d && d->nb_components > 0 && d->comp[0].depth <= 16 &&
+           !(d->flags & (AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_BAYER | AV_PIX_FMT_FLAG_FLOAT));
+}
 
-        *r = (int)((c >> 16) & 0xff) * a / 255;
-        *g = (int)((c >> 8) & 0xff) * a / 255;
-        *b = (int)(c & 0xff) * a / 255;
-        return 0;
+static bool subsampled(const AVPixFmtDescriptor *d, int c)
+{
+    return !(d->flags & AV_PIX_FMT_FLAG_RGB) && d->nb_components >= 3 && (c == 1 || c == 2);
+}
+
+// Source row y as 8 bit RGB, BT.601, alpha over black. line holds 4 * width samples.
+static void row(const AVFrame *f, const AVPixFmtDescriptor *d, int y, uint16_t *line, uint8_t *rgb)
+{
+    int w = f->width, nc = d->nb_components, sh[4] = { 0 };
+    bool full = f->color_range == AVCOL_RANGE_JPEG || !strncmp(d->name, "yuvj", 4);
+    bool pal = d->flags & AV_PIX_FMT_FLAG_PAL;
+
+    for (int c = 0; c < nc; c++) {
+        bool sub = subsampled(d, c);
+        int n = sub ? AV_CEIL_RSHIFT(w, d->log2_chroma_w) : w;
+        uint16_t *l = line + c * w;
+
+        sh[c] = sub ? d->log2_chroma_w : 0;
+        av_read_image_line2(l, (const uint8_t **)f->data, f->linesize, d, 0,
+                            sub ? y >> d->log2_chroma_h : y, c, n, 0, 2);
+        if (!pal)
+            for (int i = 0; i < n; i++)
+                l[i] = (uint16_t)to8(l[i], d->comp[c].depth);
     }
-    default:
-        return -1;
+    for (int x = 0; x < w; x++, rgb += 3) {
+        int v[4] = { 0 }, r, g, b, a = 255;
+
+        for (int c = 0; c < nc; c++)
+            v[c] = line[c * w + (x >> sh[c])];
+        if (pal) {
+            uint32_t p = ((const uint32_t *)f->data[1])[line[x]];
+
+            a = (int)(p >> 24), r = (int)(p >> 16 & 0xff), g = (int)(p >> 8 & 0xff), b = (int)(p & 0xff);
+        } else if (d->flags & AV_PIX_FMT_FLAG_RGB) {
+            r = v[0], g = v[1], b = v[2];
+        } else if (nc < 3) {
+            r = g = b = v[0];
+        } else {
+            int Y = v[0], U = v[1] - 128, V = v[2] - 128;
+
+            if (!full) {
+                Y = (Y - 16) * 255 / 219;
+                U = U * 255 / 224;
+                V = V * 255 / 224;
+            }
+            r = clamp8(Y + (1436 * V) / 1024);
+            g = clamp8(Y - (352 * U + 731 * V) / 1024);
+            b = clamp8(Y + (1815 * U) / 1024);
+        }
+        if ((d->flags & AV_PIX_FMT_FLAG_ALPHA) && !pal)
+            a = v[nc - 1];
+        rgb[0] = (uint8_t)(r * a / 255);
+        rgb[1] = (uint8_t)(g * a / 255);
+        rgb[2] = (uint8_t)(b * a / 255);
     }
-    Y = f->data[0][y * f->linesize[0] + x];
-    U = f->data[1][(y >> sy) * f->linesize[1] + (x >> sx)] - 128;
-    V = f->data[2][(y >> sy) * f->linesize[2] + (x >> sx)] - 128;
-    if (!full) {
-        Y = (Y - 16) * 255 / 219;
-        U = U * 255 / 224;
-        V = V * 255 / 224;
-    }
-    *r = clamp8(Y + (1436 * V) / 1024);
-    *g = clamp8(Y - (352 * U + 731 * V) / 1024);
-    *b = clamp8(Y + (1815 * U) / 1024);
-    return 0;
 }
 
 // Box filter the whole frame down (or up) to w x h, RGB565 little endian
 static uint8_t *scale(const AVFrame *f, int w, int h)
 {
-    uint16_t *out;
-    int r, g, b;
+    const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(f->format);
+    uint16_t *line = NULL, *out = NULL;
+    uint8_t *rgb = NULL;
+    uint32_t *sum = NULL;
 
-    if (w <= 0 || h <= 0 || pixel(f, 0, 0, &r, &g, &b) < 0)
+    if (w <= 0 || h <= 0 || !readable(d))
         return NULL;
+    line = malloc((size_t)f->width * 4 * sizeof(*line));
+    rgb = malloc((size_t)f->width * 3);
+    sum = malloc((size_t)w * 4 * sizeof(*sum));
     out = malloc((size_t)w * (size_t)h * 2);
-    if (!out)
-        return NULL;
+    if (!line || !rgb || !sum || !out) {
+        free(out);
+        out = NULL;
+        goto done;
+    }
     for (int dy = 0; dy < h; dy++) {
         int ya = (int)((long)dy * f->height / h), yb = (int)((long)(dy + 1) * f->height / h);
 
         if (yb <= ya)
             yb = ya + 1;
-        for (int dx = 0; dx < w; dx++) {
-            int xa = (int)((long)dx * f->width / w), xb = (int)((long)(dx + 1) * f->width / w);
-            long sr = 0, sg = 0, sb = 0, cnt = 0;
+        memset(sum, 0, (size_t)w * 4 * sizeof(*sum));
+        for (int y = ya; y < yb; y++) {
+            row(f, d, y, line, rgb);
+            for (int dx = 0; dx < w; dx++) {
+                int xa = (int)((long)dx * f->width / w), xb = (int)((long)(dx + 1) * f->width / w);
+                uint32_t *s = sum + dx * 4;
 
-            if (xb <= xa)
-                xb = xa + 1;
-            for (int y = ya; y < yb; y++)
-                for (int x = xa; x < xb; x++, cnt++) {
-                    pixel(f, x, y, &r, &g, &b);
-                    sr += r, sg += g, sb += b;
+                if (xb <= xa)
+                    xb = xa + 1;
+                for (int x = xa; x < xb; x++) {
+                    s[0] += rgb[x * 3];
+                    s[1] += rgb[x * 3 + 1];
+                    s[2] += rgb[x * 3 + 2];
+                    s[3]++;
                 }
-            r = (int)(sr / cnt), g = (int)(sg / cnt), b = (int)(sb / cnt);
+            }
+        }
+        for (int dx = 0; dx < w; dx++) {
+            const uint32_t *s = sum + dx * 4;
+            unsigned r = s[0] / s[3], g = s[1] / s[3], b = s[2] / s[3];
+
             out[dy * w + dx] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
         }
     }
+done:
+    free(line);
+    free(rgb);
+    free(sum);
     return (uint8_t *)out;
 }
 
@@ -159,6 +183,8 @@ uint8_t *cover_decode(const uint8_t *data, size_t len, int box, int *w, int *h)
     ctx = avcodec_alloc_context3(codec);
     pkt = av_packet_alloc();
     frame = av_frame_alloc();
+    if (ctx)
+        ctx->err_recognition |= AV_EF_EXPLODE;
     if (!ctx || !pkt || !frame || avcodec_open2(ctx, codec, NULL) < 0)
         goto done;
     // Decoders read up to AV_INPUT_BUFFER_PADDING_SIZE past the end, it must be zeroed

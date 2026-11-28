@@ -71,12 +71,23 @@ static const lv_font_t *ui_font(uint32_t size, const lv_font_t *next)
 #endif
 }
 
+#if LV_FONT_MONTSERRAT_12
+// The built-in font's LVGL symbols (U+F000 to U+F8FF), nothing else. Ubuntu Medium has an old
+// Mac "fi" ligature at U+F001, LV_SYMBOL_AUDIO: in front of it this keeps every symbol LVGL's.
+static bool symbol_glyph(const lv_font_t *f, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t next)
+{
+    if (letter < 0xF000 || letter > 0xF8FF)
+        return false;
+    return lv_font_montserrat_12.get_glyph_dsc(f, dsc, letter, next);
+}
+#endif
+
 const lv_font_t *font_small(void)
 {
 #if LV_FONT_MONTSERRAT_12
     // Montserrat before DejaVu: the LVGL symbols (DejaVu has its own U+F001), the FreeType
     // fonts for everything else in a sender's name
-    static lv_font_t font;
+    static lv_font_t font, symbols;
     static const lv_font_t *ui;
     static bool ready;
 
@@ -87,8 +98,16 @@ const lv_font_t *font_small(void)
         font.fallback = chain(FONT_SMALL, NULL);
 #endif
         ui = ui_font(FONT_SMALL, &font);
+        if (ui) {
+            // Ubuntu's lines: the symbols sit on them as any other glyph
+            symbols = lv_font_montserrat_12;
+            symbols.get_glyph_dsc = symbol_glyph;
+            symbols.line_height = ui->line_height;
+            symbols.base_line = ui->base_line;
+            symbols.fallback = ui;
+        }
     }
-    return ui ? ui : &font;
+    return ui ? &symbols : &font;
 #else
     return LV_FONT_DEFAULT;
 #endif

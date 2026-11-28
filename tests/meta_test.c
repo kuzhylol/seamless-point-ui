@@ -273,6 +273,15 @@ static int test(void)
     // f. The instance stops: its writer closes
     session(0, "192.168.1.22", NULL, "Kitchen iPad", "COVER-C");
     CHECK(cover_is("COVER-C"));
+    // A sender has to ask for the device's password
+    {
+        const char *id;
+        unsigned before = meta_pin_asked(&id);
+
+        ssnc(0, "pinr", NULL);
+        CHECK(meta_pin_asked(&id) == before + 1 && !strcmp(id, "usb"));
+        CHECK(cover_is("COVER-C"));
+    }
     // A cover cut off by a writer that stopped, then the next writer's cover
     write_raw(0, "<item><type>73736e63</type><code>50494354</code><length>9000</length>\n"
                  "<data encoding=\"base64\">\n/9j/4AAQSkZJRgABAQ");

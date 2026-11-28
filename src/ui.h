@@ -15,5 +15,7 @@ void ui_media_key(const char *name, bool bt, int code, int value);
 // The hearing warning shows: a device was to go above 80% without a confirmation in the last
 // 20 hours. It stays at 80% until Raise is tapped.
 bool ui_loud_asking(void);
+// The AirPlay code view shows, *code is its code ("" while the device has none)
+bool ui_pin_showing(const char **code);
 
 #endif /* SP_UI_H */

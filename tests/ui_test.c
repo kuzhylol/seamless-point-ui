@@ -658,6 +658,59 @@ static int test_loud(void)
     run(3000);
     return 0;
 }
+// The AirPlay code view: its chip at the top of the device screen, the buttons at the bottom
+#define PIN_CHIP_X (120 + 22)
+#define PIN_CHIP_Y (120 - 72)
+#define PIN_ON_X 120
+#define PIN_NEW_X (120 - 48)
+#define PIN_OFF_X (120 + 48)
+#define PIN_BTN_Y (120 + 54)
+static int test_pin(void)
+{
+    const char *code;
+
+    lv_display_trigger_activity(NULL);
+    stub_pins[0][0] = stub_pins[1][0] = '\0';
+    lv_screen_load(pager);
+    lv_tileview_set_tile_by_index(tv, 0, 0, LV_ANIM_OFF);
+    run(1000);
+    CHECK(!ui_pin_showing(&code));
+    // The chip opens it: no code yet, Turn on sets one
+    tap(PIN_CHIP_X, PIN_CHIP_Y);
+    CHECK(ui_pin_showing(&code) && !code[0]);
+    tap(PIN_ON_X, PIN_BTN_Y);
+    CHECK(ui_pin_showing(&code) && strlen(code) == 4 && !strcmp(code, stub_pins[0]));
+    // New code replaces it, Turn off clears it
+    {
+        char old[8];
+
+        snprintf(old, sizeof(old), "%s", code);
+        tap(PIN_NEW_X, PIN_BTN_Y);
+        CHECK(ui_pin_showing(&code) && strlen(code) == 4 && strcmp(code, old) && !strcmp(code, stub_pins[0]));
+    }
+    tap(PIN_OFF_X, PIN_BTN_Y);
+    CHECK(ui_pin_showing(&code) && !code[0] && !stub_pins[0][0]);
+    // A tap beside the buttons closes it
+    tap(120, 120 - 100);
+    CHECK(!ui_pin_showing(&code));
+    // A sender asks for the code of a device that has one: it shows by itself, then times out
+    snprintf(stub_pins[1], sizeof(stub_pins[1]), "%s", "4821");
+    snprintf(stub_pin_asked_dev, sizeof(stub_pin_asked_dev), "%s", "bt1");
+    stub_pin_asked++;
+    run(1000);
+    CHECK(ui_pin_showing(&code) && !strcmp(code, "4821"));
+    lv_display_trigger_activity(NULL);
+    run(61000);
+    CHECK(!ui_pin_showing(&code));
+    // No code on the device: nothing to show
+    snprintf(stub_pin_asked_dev, sizeof(stub_pin_asked_dev), "%s", "usb");
+    stub_pin_asked++;
+    run(1000);
+    CHECK(!ui_pin_showing(&code));
+    stub_pins[1][0] = '\0';
+    run(1000);
+    return 0;
+}
 // Keys of the USB headset and the Bluetooth speakers
 static int test_keys(void)
 {
@@ -774,7 +827,7 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_hold_idle() || test_device_activity() || test_keys() || test_loud() || test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_device_activity() || test_keys() || test_loud() || test_pin() || test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack

@@ -12,6 +12,7 @@
 #include "font.h"
 #include "gesture.h"
 #include "keys.h"
+#include "pin.h"
 #include "meta.h"
 #include "net.h"
 #include "volume.h"
@@ -36,6 +37,10 @@ char stub_remote_cmd[16];
 int stub_dev_remotes;
 char stub_remote_dev[32];
 unsigned stub_meta_activity;
+unsigned stub_pin_asked;
+char stub_pin_asked_dev[32];
+char stub_pins[2][8];
+int stub_pin_news;
 int stub_vol_set = -1;
 char stub_vol_dev[32];
 int stub_clients;
@@ -235,6 +240,47 @@ bool meta_remote_device(const char *id, const char *cmd)
 unsigned meta_activity(void)
 {
     return stub_meta_activity;
+}
+unsigned meta_pin_asked(const char **id)
+{
+    *id = stub_pin_asked_dev;
+    return stub_pin_asked;
+}
+// The codes of "usb" and "bt1"
+static char *stub_pin_of(const char *dev)
+{
+    return !strcmp(dev, "usb") ? stub_pins[0] : !strcmp(dev, "bt1") ? stub_pins[1] : NULL;
+}
+bool pin_get(const char *dev, char *out, size_t size)
+{
+    char *p = stub_pin_of(dev);
+
+    snprintf(out, size, "%s", p ? p : "");
+    return p && *p;
+}
+int pin_new(const char *dev, char *out)
+{
+    char *p = stub_pin_of(dev);
+
+    if (!p)
+        return -1;
+    stub_pin_news++;
+    snprintf(out, PIN_LEN + 1, "%04d", (1234 + 1111 * stub_pin_news) % 10000);
+    snprintf(p, PIN_LEN + 1, "%s", out);
+    return 0;
+}
+int pin_clear(const char *dev)
+{
+    char *p = stub_pin_of(dev);
+
+    if (!p)
+        return -1;
+    p[0] = '\0';
+    return 0;
+}
+bool pin_busy(void)
+{
+    return false;
 }
 
 void gesture_open(const char *path)

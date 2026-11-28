@@ -13,6 +13,7 @@
 #include "home.h"
 #include "keys.h"
 #include "meta.h"
+#include "pin.h"
 #include "theme.h"
 #include "volume.h"
 
@@ -27,6 +28,14 @@
 #define SP_LOUD_BTN_H 36
 #define SP_LOUD_BTN_DX 50
 #define SP_LOUD_BTN_Y 50
+// The transport icon and the AirPlay code chip side by side at the top
+#define SP_CHIP_DX 22
+// The AirPlay code view closes by itself after this long
+#define SP_PIN_VIEW_MS 60000
+#define SP_PIN_BTN_W 88
+#define SP_PIN_BTN_H 36
+#define SP_PIN_BTN_DX 48
+#define SP_PIN_BTN_Y 54
 // One volume key press moves the volume this many percent
 #define SP_KEY_VOL_STEP 5
 // Bottom of the knob's gradient and its rim
@@ -96,6 +105,9 @@ struct tile {
     lv_obj_t *seg[2];
     lv_obj_t *chip;
     lv_obj_t *spin;
+    // The AirPlay code chip, and whether it shows a code is set (-1 not shown yet)
+    lv_obj_t *pin;
+    int pin_on;
     lv_obj_t *conn;
     // Chip text last set, the label's own text ends in dots when cut
     char conn_text[112];
@@ -321,6 +333,15 @@ static void tile_refresh(struct tile *t)
     if (mine)
         style_sync(t->spin, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, lv_color_hex(v1 ? TH_AP2 : TH_AP1));
     hidden_sync(t->spin, !mine);
+    {
+        char code[16];
+        int on = pin_get(t->dev.id, code, sizeof(code));
+
+        if (on != t->pin_on) {
+            t->pin_on = on;
+            th_chip_set(t->pin, "PIN", on ? TH_WARNING : TH_TEXT_3);
+        }
+    }
     hidden_sync(t->chip, mine);
     for (int i = 0; i < 2; i++) {
         bool on = !mine && (i == 1) == v1;
@@ -457,6 +478,131 @@ static bool loud_check(struct tile *t, int want)
 bool ui_loud_asking(void)
 {
     return loud_box && !lv_obj_has_flag(loud_box, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The AirPlay code of one device: the code a sender types, or Off. It shows when a sender asks
+// for it (meta_pin_asked) and when the device's PIN chip is tapped.
+static lv_obj_t *pin_box;
+static lv_obj_t *pin_code_lbl;
+static lv_obj_t *pin_dev_lbl;
+static lv_obj_t *pin_new_btn;
+static lv_obj_t *pin_off_btn;
+static lv_obj_t *pin_on_btn;
+static lv_timer_t *pin_timer;
+static char pin_view_id[sizeof(((struct airplay_dev *)0)->id)];
+static char pin_code[16];
+static unsigned pin_seen;
+static const char *pin_asked_id;
+
+static void pin_view_update(void)
+{
+    struct tile *t = tile_by_id(pin_view_id);
+    bool on = pin_code[0] != '\0';
+
+    lv_label_set_text(pin_code_lbl, on ? pin_code : "Off");
+    lv_obj_set_style_text_letter_space(pin_code_lbl, on ? 8 : 0, 0);
+    lv_obj_set_style_text_color(pin_code_lbl, lv_color_hex(on ? TH_TEXT : TH_TEXT_3), 0);
+    lv_label_set_text(pin_dev_lbl, t ? t->dev.name : pin_view_id);
+    lv_obj_set_flag(pin_new_btn, LV_OBJ_FLAG_HIDDEN, !on);
+    lv_obj_set_flag(pin_off_btn, LV_OBJ_FLAG_HIDDEN, !on);
+    lv_obj_set_flag(pin_on_btn, LV_OBJ_FLAG_HIDDEN, on);
+}
+
+static void pin_view_hide(void)
+{
+    lv_obj_add_flag(pin_box, LV_OBJ_FLAG_HIDDEN);
+    lv_timer_pause(pin_timer);
+}
+
+static void on_pin_timeout(lv_timer_t *timer)
+{
+    (void)timer;
+    pin_view_hide();
+}
+
+// A tap beside the buttons closes it
+static void on_pin_close(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == pin_box)
+        pin_view_hide();
+}
+
+// A new code restarts the device's receivers: a sender playing now has to type it as well
+static void on_pin_new(lv_event_t *e)
+{
+    (void)e;
+    if (pin_new(pin_view_id, pin_code) == 0) {
+        fprintf(stderr, "seamless-point-ui: %s: new AirPlay code\n", pin_view_id);
+        pin_view_update();
+        lv_timer_reset(pin_timer);
+    }
+}
+
+static void on_pin_off(lv_event_t *e)
+{
+    (void)e;
+    if (pin_clear(pin_view_id) == 0) {
+        fprintf(stderr, "seamless-point-ui: %s: AirPlay code off\n", pin_view_id);
+        pin_code[0] = '\0';
+        pin_view_update();
+        lv_timer_reset(pin_timer);
+    }
+}
+
+// Over every screen and the cover, takes every press while it shows
+static void pin_view_create(void)
+{
+    pin_box = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(pin_box);
+    lv_obj_set_size(pin_box, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(pin_box, lv_color_hex(TH_BG), 0);
+    lv_obj_set_style_bg_opa(pin_box, LV_OPA_90, 0);
+    lv_obj_remove_flag(pin_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(pin_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(pin_box, on_pin_close, LV_EVENT_CLICKED, NULL);
+    th_name(pin_box, "airplay-code-view");
+    th_label(pin_box, "AirPlay code", font_small(), TH_TEXT_2, 0, -70);
+    pin_code_lbl = th_label(pin_box, "", TH_FONT_HERO, TH_TEXT, 0, -26);
+    pin_dev_lbl = th_label(pin_box, "", font_small(), TH_TEXT_3, 0, 16);
+    lv_obj_set_width(pin_dev_lbl, 160);
+    lv_label_set_long_mode(pin_dev_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(pin_dev_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    pin_new_btn = th_pill(pin_box, "New code", SP_PIN_BTN_W, SP_PIN_BTN_H, -SP_PIN_BTN_DX, SP_PIN_BTN_Y,
+                          lv_color_hex(TH_SURFACE_HI), TH_TEXT, on_pin_new, NULL);
+    pin_off_btn = th_pill(pin_box, "Turn off", SP_PIN_BTN_W, SP_PIN_BTN_H, SP_PIN_BTN_DX, SP_PIN_BTN_Y,
+                          lv_color_hex(TH_SURFACE_HI), TH_TEXT, on_pin_off, NULL);
+    pin_on_btn = th_pill(pin_box, "Turn on", SP_PIN_BTN_W + 32, SP_PIN_BTN_H, 0, SP_PIN_BTN_Y,
+                         lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_pin_new, NULL);
+    pin_timer = lv_timer_create(on_pin_timeout, SP_PIN_VIEW_MS, NULL);
+    lv_timer_pause(pin_timer);
+}
+
+static void pin_view_show(const char *id)
+{
+    if (!pin_box)
+        pin_view_create();
+    snprintf(pin_view_id, sizeof(pin_view_id), "%s", id);
+    pin_get(pin_view_id, pin_code, sizeof(pin_code));
+    pin_view_update();
+    lv_obj_remove_flag(pin_box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(pin_box);
+    lv_timer_reset(pin_timer);
+    lv_timer_resume(pin_timer);
+    dim_wake();
+    device_activity();
+}
+
+static void on_pin_chip(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+
+    pin_view_show(t->dev.id);
+}
+
+bool ui_pin_showing(const char **code)
+{
+    *code = pin_code;
+    return pin_box && !lv_obj_has_flag(pin_box, LV_OBJ_FLAG_HIDDEN);
 }
 
 
@@ -711,11 +857,18 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     th_name(t->vol, "volume");
     // Where the sound goes
     t->chip = th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
-                      t->dev.bt ? TH_BT : TH_USB, false, 0, SP_CHIP_Y);
+                      t->dev.bt ? TH_BT : TH_USB, false, -SP_CHIP_DX, SP_CHIP_Y);
     th_name(t->chip, "transport");
+    // The AirPlay code beside it: grey while there is none, a tap shows the code view
+    t->pin = th_chip(tile, "PIN", TH_TEXT_3, false, SP_CHIP_DX, SP_CHIP_Y);
+    lv_obj_add_flag(t->pin, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(t->pin, SP_CONN_PAD);
+    lv_obj_add_event_cb(t->pin, on_pin_chip, LV_EVENT_CLICKED, t);
+    th_name(t->pin, "airplay-code");
+    t->pin_on = -1;
     t->spin = lv_spinner_create(tile);
     lv_obj_set_size(t->spin, SP_SPIN, SP_SPIN);
-    lv_obj_align(t->spin, LV_ALIGN_CENTER, 0, SP_CHIP_Y);
+    lv_obj_align(t->spin, LV_ALIGN_CENTER, -SP_CHIP_DX, SP_CHIP_Y);
     lv_obj_remove_flag(t->spin, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(t->spin, 3, LV_PART_MAIN);
     lv_obj_set_style_arc_width(t->spin, 3, LV_PART_INDICATOR);
@@ -1022,6 +1175,14 @@ static void poll_cb(lv_timer_t *timer)
     if (meta_activity() != meta_seen) {
         meta_seen = meta_activity();
         device_activity();
+    }
+    // A sender has to type a device's code: show it
+    if (meta_pin_asked(&pin_asked_id) != pin_seen) {
+        char code[16];
+
+        pin_seen = meta_pin_asked(&pin_asked_id);
+        if (pin_get(pin_asked_id, code, sizeof(code)))
+            pin_view_show(pin_asked_id);
     }
     if (idle_time() > (bt_ui_active() ? SP_BT_IDLE_MS : SP_IDLE_MS) && !focused) {
         // A running scan, pairing or connect is waited on without touching: not idle

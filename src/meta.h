@@ -66,4 +66,6 @@ bool meta_remote(const char *cmd);
 bool meta_remote_device(const char *id, const char *cmd);
 // Changes when a sender changes its volume, pauses or resumes, on any device
 unsigned meta_activity(void);
+// Changes when a sender has to ask for a device's password (pinr), *id the device asked last
+unsigned meta_pin_asked(const char **id);
 #endif /* SP_META_H */

@@ -54,6 +54,7 @@
 #define SNUA FOURCC('s', 'n', 'u', 'a')
 #define CDID FOURCC('c', 'd', 'i', 'd')
 #define PVOL FOURCC('p', 'v', 'o', 'l')
+#define PINR FOURCC('p', 'i', 'n', 'r')
 
 struct pipe {
     char id[sizeof(((struct airplay_dev *)0)->id)];
@@ -104,6 +105,8 @@ static unsigned shown_cover_serial;
 static unsigned serial;
 static char last_id[sizeof(((struct airplay_dev *)0)->id)];
 static unsigned activity;
+static unsigned pin_asked;
+static char pin_id[sizeof(((struct airplay_dev *)0)->id)];
 
 static unsigned long now_ms(void)
 {
@@ -430,6 +433,10 @@ static void handle_ssnc(struct pipe *p, uint32_t code, const uint8_t *data, size
         p->session = true;
     if (code == PVOL || code == PAUS || code == PRSM || code == PRES)
         activity++;
+    if (code == PINR) {
+        snprintf(pin_id, sizeof(pin_id), "%s", p->id);
+        pin_asked++;
+    }
     switch (code) {
     case PBEG:
         // A new stream right after the last one keeps its place in the order
@@ -945,6 +952,12 @@ bool meta_remote_device(const char *id, const char *cmd)
 unsigned meta_activity(void)
 {
     return activity;
+}
+
+unsigned meta_pin_asked(const char **id)
+{
+    *id = pin_id;
+    return pin_asked;
 }
 
 const char *meta_sender(const char *id)

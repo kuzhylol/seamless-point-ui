@@ -26,6 +26,7 @@ extern char stub_remote_cmd[16]; // command of the last meta_remote() or meta_re
 extern int stub_dev_remotes;      // meta_remote_device() calls
 extern char stub_remote_dev[32];  // device of the last meta_remote_device()
 extern unsigned stub_meta_activity; // meta_activity() result
+extern char stub_host[64];          // meta_host_label() result
 extern unsigned stub_pin_asked;     // meta_pin_asked() result
 extern char stub_pin_asked_dev[32]; // and the device it names
 extern char stub_pins[2][8];        // AirPlay codes of usb and bt1, "" for none

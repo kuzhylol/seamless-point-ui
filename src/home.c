@@ -81,6 +81,10 @@
 // Angle between the arc ends of the middle ring, the round caps leave a 12 px chord between their tips
 #define MARK_GAP 62
 #define MARK_COLOR 0xB8B8B0
+// A sender without cover art: the logo and its name instead of the cover and the controls
+#define BARE_MARK_Y (-28)
+#define BARE_NAME_Y 44
+#define BARE_NAME_W 180
 static lv_obj_t *pager_scr;
 static lv_obj_t *scr;
 static lv_obj_t *content;
@@ -92,6 +96,10 @@ static lv_obj_t *remain_lbl;
 static lv_obj_t *title_lbl;
 static lv_obj_t *artist_lbl;
 static lv_obj_t *host_lbl;
+// The cover with the track and the controls, or the logo with the sender's name
+static lv_obj_t *play_box;
+static lv_obj_t *bare_box;
+static lv_obj_t *bare_name;
 // Sender text last set, the label's own text ends in dots when cut
 static lv_obj_t *ctrl_row[3];
 static lv_obj_t *play_lbl;
@@ -121,20 +129,20 @@ static uint32_t gone_at;
 // Since when the source tells no position and length, 0 while it does
 static uint32_t untimed_at;
 
-static void mark_create(void)
+static void mark_create(lv_obj_t *parent, int32_t y)
 {
-    lv_obj_t *outer = lv_obj_create(content);
-    lv_obj_t *mid = lv_arc_create(content);
-    lv_obj_t *dot = lv_obj_create(content);
+    lv_obj_t *outer = lv_obj_create(parent);
+    lv_obj_t *mid = lv_arc_create(parent);
+    lv_obj_t *dot = lv_obj_create(parent);
     lv_obj_remove_style_all(outer);
     lv_obj_set_size(outer, MARK_OUTER, MARK_OUTER);
-    lv_obj_align(outer, LV_ALIGN_CENTER, 0, MARK_Y);
+    lv_obj_align(outer, LV_ALIGN_CENTER, 0, y);
     lv_obj_set_style_radius(outer, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(outer, MARK_RING_W, 0);
     lv_obj_set_style_border_color(outer, lv_color_hex(MARK_COLOR), 0);
     lv_obj_remove_flag(outer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(mid, MARK_MID, MARK_MID);
-    lv_obj_align(mid, LV_ALIGN_CENTER, 0, MARK_Y);
+    lv_obj_align(mid, LV_ALIGN_CENTER, 0, y);
     // 90 degrees is the bottom, leave the gap there
     lv_arc_set_bg_angles(mid, 90 + MARK_GAP / 2, 90 - MARK_GAP / 2);
     lv_obj_remove_flag(mid, LV_OBJ_FLAG_CLICKABLE);
@@ -145,7 +153,7 @@ static void mark_create(void)
     lv_obj_set_style_opa(mid, LV_OPA_TRANSP, LV_PART_KNOB);
     lv_obj_remove_style_all(dot);
     lv_obj_set_size(dot, MARK_DOT, MARK_DOT);
-    lv_obj_align(dot, LV_ALIGN_CENTER, 0, MARK_Y);
+    lv_obj_align(dot, LV_ALIGN_CENTER, 0, y);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(dot, lv_color_hex(MARK_COLOR), 0);
@@ -355,6 +363,21 @@ static void now_fade(bool show)
     lv_anim_start(&a);
 }
 
+// A sender that sends no cover art: the Seamless Point logo and the sender's name only, no
+// controls. Back to the cover screen as soon as art arrives.
+static void bare_sync(bool bare)
+{
+    const struct meta_now *n = meta_now();
+    const char *name = meta_host_label(n);
+
+    if (lv_obj_has_flag(bare_box, LV_OBJ_FLAG_HIDDEN) == bare) {
+        lv_obj_set_flag(bare_box, LV_OBJ_FLAG_HIDDEN, !bare);
+        lv_obj_set_flag(play_box, LV_OBJ_FLAG_HIDDEN, bare);
+    }
+    if (bare && strcmp(lv_label_get_text(bare_name), name))
+        lv_label_set_text(bare_name, name);
+}
+
 // Now playing overlay on LVGL's top layer, above whatever screen is loaded
 static void view_update(void)
 {
@@ -369,6 +392,7 @@ static void view_update(void)
     show_now = cover_on && (cover_px || cover_bare);
     if (show_now != now_shown)
         now_fade(show_now);
+    bare_sync(show_now && !cover_px);
 }
 
 static void poll_cb(lv_timer_t *t)
@@ -419,7 +443,7 @@ static void on_hold(lv_event_t *e)
 
 static lv_obj_t *now_label(int32_t y, int32_t w, lv_color_t color)
 {
-    lv_obj_t *l = lv_label_create(now_view);
+    lv_obj_t *l = lv_label_create(play_box);
 
     lv_label_set_text(l, "");
     lv_obj_set_width(l, w);
@@ -436,14 +460,14 @@ static lv_obj_t *now_label(int32_t y, int32_t w, lv_color_t color)
 static lv_obj_t *ctrl_create(int32_t x, int32_t y, int32_t size, lv_color_t bg, uint32_t fg, const char *sym,
                              const char *cmd)
 {
-    lv_obj_t *b = th_pill(now_view, sym, size, size, x, y, bg, fg, on_remote, (void *)cmd);
+    lv_obj_t *b = th_pill(play_box, sym, size, size, x, y, bg, fg, on_remote, (void *)cmd);
     lv_obj_add_state(b, LV_STATE_DISABLED);
     return b;
 }
 
 static lv_obj_t *time_label(int32_t x, lv_align_t align)
 {
-    lv_obj_t *l = th_label(now_view, "", TH_FONT_CAPTION, TH_TEXT_2, 0, 0);
+    lv_obj_t *l = th_label(play_box, "", TH_FONT_CAPTION, TH_TEXT_2, 0, 0);
 
     lv_obj_align(l, align, x, NOW_TIME_Y);
     lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
@@ -465,17 +489,33 @@ static void now_create(void)
     th_on_tap(now_view, on_cover_tap, NULL);
     lv_obj_add_event_cb(now_view, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 
+    // Neither box takes a press: taps and holds beside the controls reach the view
+    play_box = lv_obj_create(now_view);
+    lv_obj_remove_style_all(play_box);
+    lv_obj_set_size(play_box, LV_PCT(100), LV_PCT(100));
+    lv_obj_remove_flag(play_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    bare_box = lv_obj_create(now_view);
+    lv_obj_remove_style_all(bare_box);
+    lv_obj_set_size(bare_box, LV_PCT(100), LV_PCT(100));
+    lv_obj_remove_flag(bare_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(bare_box, LV_OBJ_FLAG_HIDDEN);
+    th_name(bare_box, "no-cover");
+    mark_create(bare_box, BARE_MARK_Y);
+    bare_name = th_label(bare_box, "", TH_FONT_TITLE, TH_TEXT, 0, BARE_NAME_Y);
+    lv_obj_set_width(bare_name, BARE_NAME_W);
+    lv_label_set_long_mode(bare_name, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(bare_name, LV_TEXT_ALIGN_CENTER, 0);
     // Cover in the middle, scaled to fit NOW_COVER_BOX with its aspect ratio
     cover_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     cover_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    cover_img = lv_image_create(now_view);
+    cover_img = lv_image_create(play_box);
     lv_obj_align(cover_img, LV_ALIGN_CENTER, 0, NOW_COVER_Y);
     // LVGL clips the image to its radius when drawing
     lv_obj_set_style_radius(cover_img, NOW_COVER_RADIUS, 0);
     lv_obj_set_style_clip_corner(cover_img, true, 0);
 
     // Track progress under the text
-    bar = lv_bar_create(now_view);
+    bar = lv_bar_create(play_box);
     lv_obj_set_size(bar, NOW_BAR_W, NOW_BAR_H);
     lv_obj_align(bar, LV_ALIGN_CENTER, 0, NOW_BAR_Y);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
@@ -491,7 +531,7 @@ static void now_create(void)
     th_name(remain_lbl, "remaining");
 
     title_lbl = now_label(NOW_TITLE_Y, 170, lv_color_hex(TH_TEXT));
-    host_lbl = th_label(now_view, "", font_small(), TH_TEXT_2, 0, NOW_HOST_Y);
+    host_lbl = th_label(play_box, "", font_small(), TH_TEXT_2, 0, NOW_HOST_Y);
     lv_obj_set_size(host_lbl, NOW_HOST_W, lv_font_get_line_height(font_small()));
     lv_label_set_long_mode(host_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_add_flag(host_lbl, LV_OBJ_FLAG_HIDDEN);
@@ -534,7 +574,7 @@ void home_init(lv_obj_t *pager)
 
     now_create();
 
-    mark_create();
+    mark_create(content, MARK_Y);
     th_label(content, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, IDLE_NAME_Y);
     ip_lbl = th_label(content, "", font_body(), TH_TEXT_2, 0, IDLE_IP_Y);
 

@@ -37,6 +37,7 @@ char stub_remote_cmd[16];
 int stub_dev_remotes;
 char stub_remote_dev[32];
 unsigned stub_meta_activity;
+char stub_host[64];
 unsigned stub_pin_asked;
 char stub_pin_asked_dev[32];
 char stub_pins[2][8];
@@ -178,7 +179,7 @@ const char *meta_host_type(enum meta_host k)
 const char *meta_host_label(const struct meta_now *n)
 {
     (void)n;
-    return "";
+    return stub_host;
 }
 
 double meta_position(const struct meta_now *n)

@@ -343,6 +343,18 @@ static bool has_text(lv_obj_t *obj, const char *text)
             return true;
     return false;
 }
+// Like has_text(), but only what is on the screen: hidden objects and their children don't count
+static bool shown_text(lv_obj_t *obj, const char *text)
+{
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+        return false;
+    if (lv_obj_check_type(obj, &lv_label_class) && strstr(lv_label_get_text(obj), text))
+        return true;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++)
+        if (shown_text(lv_obj_get_child(obj, (int32_t)i), text))
+            return true;
+    return false;
+}
 static lv_obj_t *find_class(lv_obj_t *obj, const lv_obj_class_t *c)
 {
     if (lv_obj_check_type(obj, c))
@@ -513,19 +525,25 @@ static int test_chip_cover(void)
     CHECK(!home_has_cover());
     CHECK(!has_text(lv_layer_top(), "No cover"));
     CHECK(!has_text(lv_layer_top(), "Nothing playing"));
-    CHECK(!has_text(lv_layer_top(), "Oleh"));
+    // No art: the logo and the sender's name, no controls
+    snprintf(stub_host, sizeof(stub_host), "%s", "Oleh's iPhone");
+    run(300);
+    CHECK(shown_text(lv_layer_top(), "Oleh's iPhone"));
+    CHECK(!shown_text(lv_layer_top(), LV_SYMBOL_PAUSE) && !shown_text(lv_layer_top(), LV_SYMBOL_PLAY));
     // It stays up for a long while without art
     for (int i = 0; i < 50; i++) {
         run(100);
         CHECK(home_cover_visible());
     }
-    // The art arrives: it fills in, the overlay never closes
+    // The art arrives: it fills in, the overlay never closes, the controls are back
     cover(true);
     for (int i = 0; i < 30; i++) {
         run(100);
         CHECK(home_cover_visible());
     }
     CHECK(home_has_cover());
+    CHECK(!shown_text(lv_layer_top(), "Oleh's iPhone"));
+    CHECK(shown_text(lv_layer_top(), LV_SYMBOL_PAUSE) || shown_text(lv_layer_top(), LV_SYMBOL_PLAY));
     // A tap closes it as always
     tap(120, 120);
     CHECK(!home_cover_visible());
@@ -540,6 +558,7 @@ static int test_chip_cover(void)
     CHECK(!home_cover_visible());
     stub_clients = 0;
     stub_sender[0] = '\0';
+    stub_host[0] = '\0';
     run(1500);
     return 0;
 }

@@ -470,7 +470,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes
-    t->chip = th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH "  Bluetooth" : LV_SYMBOL_USB "  USB",
+    t->chip = th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
                       t->dev.bt ? TH_BT : TH_USB, false, 0, SP_CHIP_Y);
     th_name(t->chip, "transport");
     t->spin = lv_spinner_create(tile);

@@ -15,6 +15,9 @@
 
 // Volume ramp: 270 degrees with the gap at the bottom
 #define SP_VOL_WIDTH 14
+// Bottom of the knob's gradient and its rim
+#define SP_KNOB_SHADE 0xB0B8C8
+#define SP_KNOB_RIM 0x707A8C
 // Everything below stays inside the ramp's inner circle (r = 100)
 #define SP_CHIP_Y (-72)
 // Same spinner as the Bluetooth scan, at the top in place of the transport chip while switching
@@ -249,7 +252,8 @@ static void tile_refresh(struct tile *t)
     }
     v1 = t->shown_v1;
     accent = lv_color_hex(accent_of(t));
-    style_sync(t->vol, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, accent);
+    // The ramp is purple for AirPlay 2, the classic accent otherwise
+    style_sync(t->vol, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, lv_color_hex(tile_v1(t) ? TH_AP1 : TH_PRIMARY));
     // Someone streams to this device over AirPlay
     hidden_sync(t->conn, t->dev.clients <= 0);
     conn_text(t, text, sizeof(text));
@@ -365,12 +369,20 @@ static lv_obj_t *volume_create(lv_obj_t *parent, struct tile *t)
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_MAIN);
     lv_obj_set_style_arc_width(a, SP_VOL_WIDTH, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(a, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
-    // White knob, visible on every accent
+    // White knob, visible on every accent, lit from above: lighter on top, a rim and a drop shadow
     lv_obj_set_style_bg_color(a, lv_color_hex(TH_TEXT), LV_PART_KNOB);
+    lv_obj_set_style_bg_grad_color(a, lv_color_hex(SP_KNOB_SHADE), LV_PART_KNOB);
+    lv_obj_set_style_bg_grad_dir(a, LV_GRAD_DIR_VER, LV_PART_KNOB);
+    lv_obj_set_style_bg_main_stop(a, 110, LV_PART_KNOB);
+    lv_obj_set_style_border_width(a, 1, LV_PART_KNOB);
+    lv_obj_set_style_border_color(a, lv_color_hex(SP_KNOB_RIM), LV_PART_KNOB);
     lv_obj_set_style_pad_all(a, 1, LV_PART_KNOB);
     // The knob grows under the finger: it is the only sign the drag was taken
     lv_obj_set_style_pad_all(a, 5, LV_PART_KNOB | LV_STATE_PRESSED);
-    lv_obj_set_style_shadow_width(a, 0, LV_PART_KNOB);
+    lv_obj_set_style_shadow_width(a, 8, LV_PART_KNOB);
+    lv_obj_set_style_shadow_offset_y(a, 3, LV_PART_KNOB);
+    lv_obj_set_style_shadow_color(a, lv_color_black(), LV_PART_KNOB);
+    lv_obj_set_style_shadow_opa(a, LV_OPA_60, LV_PART_KNOB);
     // Greyed out when the device has no hardware volume
     lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR | LV_STATE_DISABLED);
     lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);

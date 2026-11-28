@@ -907,12 +907,12 @@ double meta_position(const struct meta_now *now)
     return position((const struct pipe *)((const char *)now - offsetof(struct pipe, now)), now_ms());
 }
 
-bool meta_remote(const char *cmd)
+static bool remote(const struct pipe *p, const char *cmd)
 {
-    if (!shown || !shown->now.remote)
+    if (!p || !p->now.remote)
         return false;
-    if (dacp_complete(shown))
-        return dacp_send(shown->clip, shown->dapo, shown->acre, cmd);
+    if (dacp_complete(p))
+        return dacp_send(p->clip, p->dapo, p->acre, cmd);
     // Only the plain command words, one line is atomic in the FIFO
     char line[32];
     size_t n = strlen(cmd);
@@ -921,13 +921,25 @@ bool meta_remote(const char *cmd)
     for (size_t i = 0; i < n; i++)
         if (cmd[i] < 'a' || cmd[i] > 'z')
             return false;
-    int fd = ctl_open(shown);
+    int fd = ctl_open(p);
     if (fd < 0)
         return false;
     snprintf(line, sizeof(line), "%s\n", cmd);
     ssize_t w = write(fd, line, n + 1);
     close(fd);
     return w == (ssize_t)(n + 1);
+}
+
+bool meta_remote(const char *cmd)
+{
+    return remote(shown, cmd);
+}
+
+bool meta_remote_device(const char *id, const char *cmd)
+{
+    const struct pipe *p = find(id);
+
+    return p && p->session && remote(p, cmd);
 }
 
 unsigned meta_activity(void)

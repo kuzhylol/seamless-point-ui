@@ -1,6 +1,7 @@
 // Headless test of the dimming: the real ui.c, home.c and dim.c on a dummy 240x240 display
 // with a fake tick and a scripted pointer. Usage: sp-ui-test overlay|backlight|tap|btconnect [v1|v2 [empty]]
 // or, in sp-ui-bt-test with the real bt_ui.c: btscroll|btback
+#include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,8 +24,8 @@
         }                                                                         \
     } while (0)
 // The pager's AirPlay version control, centre +64
-#define BTN_X 120
-#define BTN_Y 190
+#define SWITCH_X 120
+#define SWITCH_Y 190
 // The tile's background, left of the volume value and inside the ring
 #define BG_X 70
 #define BG_Y 120
@@ -189,12 +190,12 @@ static int test(void)
     CHECK(is_dimmed());
     CHECK(dims == 1);
     // 2. The waking tap doesn't press the button under it, the next tap does
-    tap(BTN_X, BTN_Y);
+    tap(SWITCH_X, SWITCH_Y);
     run(100);
     CHECK(is_bright());
     CHECK(stub_switches == 0);
     CHECK(lv_screen_active() == pager);
-    tap(BTN_X, BTN_Y);
+    tap(SWITCH_X, SWITCH_Y);
     CHECK(stub_switches == 1);
     // 3. A swipe and a long hold on the dimmed display do nothing
     run(61000);
@@ -601,6 +602,40 @@ static int test_device_activity(void)
     run(500);
     return 0;
 }
+// Keys of the USB headset and the Bluetooth speakers
+static int test_keys(void)
+{
+    int n;
+
+    lv_display_trigger_activity(NULL);
+    stub_vol = 50;
+    run(1000);
+    n = stub_dev_remotes;
+    ui_media_key(NULL, false, KEY_NEXTSONG, 1);
+    CHECK(stub_dev_remotes == n + 1 && !strcmp(stub_remote_dev, "usb") && !strcmp(stub_remote_cmd, "nextitem"));
+    ui_media_key(NULL, false, KEY_PREVIOUSSONG, 1);
+    CHECK(!strcmp(stub_remote_cmd, "previtem"));
+    // A speaker's play or pause button toggles its own sender
+    ui_media_key("bt1", true, KEY_PLAYCD, 1);
+    CHECK(stub_dev_remotes == n + 3 && !strcmp(stub_remote_dev, "bt1") && !strcmp(stub_remote_cmd, "playpause"));
+    ui_media_key("bt1", true, KEY_PAUSECD, 1);
+    CHECK(!strcmp(stub_remote_cmd, "playpause"));
+    // An autorepeat sends nothing more, an unknown speaker nothing at all
+    ui_media_key(NULL, false, KEY_NEXTSONG, 2);
+    ui_media_key("Other speaker", true, KEY_NEXTSONG, 1);
+    CHECK(stub_dev_remotes == n + 4);
+    // Volume keys step the device's own volume, repeats too
+    ui_media_key(NULL, false, KEY_VOLUMEUP, 1);
+    CHECK(stub_vol_set == 55 && !strcmp(stub_vol_dev, "usb"));
+    stub_vol = 55;
+    ui_media_key(NULL, false, KEY_VOLUMEDOWN, 2);
+    CHECK(stub_vol_set == 50);
+    ui_media_key("bt1", true, KEY_VOLUMEUP, 1);
+    CHECK(!strcmp(stub_vol_dev, "bt1"));
+    stub_vol = -1;
+    run(1000);
+    return 0;
+}
 static int test_tap(void)
 {
     int selects, toasts;
@@ -644,7 +679,7 @@ static int test_tap(void)
     CHECK(!home_cover_visible());
     CHECK(stub_selects == 1);
     // c. The AirPlay control only switches
-    tap(BTN_X, BTN_Y);
+    tap(SWITCH_X, SWITCH_Y);
     CHECK(stub_switches == 1);
     CHECK(stub_selects == 1);
     CHECK(!home_cover_visible());
@@ -683,7 +718,7 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_hold_idle() || test_device_activity() || test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_device_activity() || test_keys() || test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack
@@ -758,7 +793,7 @@ static int test_btconnect(bool v1)
     // c. An AirPlay switch is sliding its thumb while the speaker connects
     stub_follow = true;
     CHECK(!bt_begin(2));
-    tap(BTN_X, BTN_Y);
+    tap(SWITCH_X, SWITCH_Y);
     CHECK(stub_switches > 0);
     run(50);
     CHECK(!bt_cycle());

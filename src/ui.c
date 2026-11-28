@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <linux/input.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,12 +10,15 @@
 #include "gesture.h"
 #include "grad.h"
 #include "home.h"
+#include "keys.h"
 #include "meta.h"
 #include "theme.h"
 #include "volume.h"
 
 // Volume ramp: 270 degrees with the gap at the bottom
 #define SP_VOL_WIDTH 14
+// One volume key press moves the volume this many percent
+#define SP_KEY_VOL_STEP 5
 // Bottom of the knob's gradient and its rim
 #define SP_KNOB_SHADE 0xB0B8C8
 #define SP_KNOB_RIM 0x707A8C
@@ -319,6 +323,78 @@ static void volume_write(struct tile *t, int v)
     t->vol_write_at = lv_tick_get();
     // A failed write shows: the next poll after the drag reads the real volume back
     volume_set(&t->dev, v);
+}
+
+
+// The tile a key belongs to: "usb" for the USB headset, else the Bluetooth speaker of that
+// name, the one with a sender first when two share it
+static struct tile *key_tile(const char *name, bool bt)
+{
+    struct tile *found = NULL;
+
+    for (int i = 0; i < ntiles && !bt; i++)
+        if (!strcmp(tiles[i].dev.id, "usb"))
+            return &tiles[i];
+    for (int i = 0; i < ntiles && bt; i++) {
+        const char *n = tiles[i].dev.name;
+        size_t len = strlen(n), want = strlen(name);
+
+        if (!tiles[i].dev.bt || !want)
+            continue;
+        // The tile shows "<symbol> <name>"
+        if (strcmp(n, name) && (len <= want || strcmp(n + len - want, name) || n[len - want - 1] != ' '))
+            continue;
+        if (!found || (!meta_device(found->dev.id) && meta_device(tiles[i].dev.id)))
+            found = &tiles[i];
+    }
+    return found;
+}
+
+static void volume_step(struct tile *t, int delta)
+{
+    int v = volume_get(&t->dev);
+
+    if (v < 0)
+        return;
+    v = LV_CLAMP(0, v + delta, 100);
+    volume_write(t, v);
+    th_arc_to(t->vol, v, true);
+    hero_set(t, v);
+}
+
+void ui_media_key(const char *name, bool bt, int code, int value)
+{
+    struct tile *t = key_tile(name, bt);
+    const char *cmd = NULL;
+
+    device_activity();
+    switch (code) {
+    case KEY_VOLUMEUP:
+    case KEY_VOLUMEDOWN:
+        if (t)
+            volume_step(t, code == KEY_VOLUMEUP ? SP_KEY_VOL_STEP : -SP_KEY_VOL_STEP);
+        return;
+    // A speaker's play button sends play or pause by what it thinks plays: always a toggle
+    case KEY_PLAYPAUSE:
+    case KEY_PLAYCD:
+    case KEY_PAUSECD:
+    case KEY_PLAY:
+        cmd = "playpause";
+        break;
+    case KEY_NEXTSONG:
+        cmd = "nextitem";
+        break;
+    case KEY_PREVIOUSSONG:
+        cmd = "previtem";
+        break;
+    default:
+        return;
+    }
+    if (value != 1)
+        return;
+    if (!t || !meta_remote_device(t->dev.id, cmd))
+        fprintf(stderr, "seamless-point-ui: %s key of %s: no sender to send %s to\n", bt ? "Bluetooth" : "USB",
+                bt ? name : "usb", cmd);
 }
 
 static void volume_flush(struct tile *t)
@@ -858,6 +934,7 @@ static void gesture_cb(lv_timer_t *timer)
     // Always drained, the key of the touch that woke the display does nothing
     if (gesture_long_press() && !dim_swallowing())
         ui_long_hold();
+    keys_poll(ui_media_key);
 }
 
 void ui_create(lv_obj_t *scr)

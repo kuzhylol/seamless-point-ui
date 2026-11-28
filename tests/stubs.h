@@ -22,8 +22,12 @@ extern bool stub_remote;     // the cover's source has DACP remote control
 extern bool stub_timed;      // meta_now() tells position and length
 extern double stub_pos;      // meta_position() result
 extern int stub_remotes;     // meta_remote() calls
-extern char stub_remote_cmd[16]; // command of the last meta_remote()
+extern char stub_remote_cmd[16]; // command of the last meta_remote() or meta_remote_device()
+extern int stub_dev_remotes;      // meta_remote_device() calls
+extern char stub_remote_dev[32];  // device of the last meta_remote_device()
 extern unsigned stub_meta_activity; // meta_activity() result
+extern int stub_vol_set;          // percent of the last volume_set(), -1 before
+extern char stub_vol_dev[32];     // device of the last volume_set()
 extern int stub_clients;     // clients of the USB device
 extern char stub_sender[64]; // meta_sender() result
 extern char stub_last_dev[32]; // meta_last_device() result

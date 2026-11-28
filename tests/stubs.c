@@ -11,6 +11,7 @@
 #include "cover.h"
 #include "font.h"
 #include "gesture.h"
+#include "keys.h"
 #include "meta.h"
 #include "net.h"
 #include "volume.h"
@@ -32,7 +33,11 @@ int stub_vol = -1;
 bool stub_remote;
 int stub_remotes;
 char stub_remote_cmd[16];
+int stub_dev_remotes;
+char stub_remote_dev[32];
 unsigned stub_meta_activity;
+int stub_vol_set = -1;
+char stub_vol_dev[32];
 int stub_clients;
 char stub_sender[64];
 char stub_last_dev[32];
@@ -93,8 +98,8 @@ int volume_get(const struct airplay_dev *d)
 
 int volume_set(const struct airplay_dev *d, int pct)
 {
-    (void)d;
-    (void)pct;
+    snprintf(stub_vol_dev, sizeof(stub_vol_dev), "%s", d->id);
+    stub_vol_set = pct;
     return 0;
 }
 
@@ -215,6 +220,17 @@ const lv_font_t *font_small(void)
 const lv_font_t *font_body(void)
 {
     return LV_FONT_DEFAULT;
+}
+void keys_poll(keys_cb cb)
+{
+    (void)cb;
+}
+bool meta_remote_device(const char *id, const char *cmd)
+{
+    stub_dev_remotes++;
+    snprintf(stub_remote_dev, sizeof(stub_remote_dev), "%s", id);
+    snprintf(stub_remote_cmd, sizeof(stub_remote_cmd), "%s", cmd);
+    return stub_remote;
 }
 unsigned meta_activity(void)
 {

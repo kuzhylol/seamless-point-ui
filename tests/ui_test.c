@@ -142,12 +142,13 @@ static void press(int32_t x, int32_t y)
     down = true;
 }
 
+// A tap, then the wait until it counts as a single tap (th_on_tap)
 static void tap(int32_t x, int32_t y)
 {
     press(x, y);
     run(100);
     down = false;
-    run(100);
+    run(100 + TH_TAP_MS);
 }
 
 static void swipe_left(void)
@@ -266,6 +267,28 @@ static int test(void)
 
 static int tile_clicks;
 
+// Two taps 80 ms apart
+static void double_tap(int32_t x, int32_t y)
+{
+    press(x, y);
+    run(50);
+    down = false;
+    run(80);
+    press(x, y);
+    run(50);
+    down = false;
+    run(500);
+}
+// 30 px in 300 ms: too slow for a swipe, too far for a tap, too short for a long press
+static void slow_drag(void)
+{
+    press(150, 120);
+    run(20);
+    for (px = 150; px > 120; px -= 2)
+        run(20);
+    down = false;
+    run(500);
+}
 static void count_click(lv_event_t *e)
 {
     (void)e;
@@ -522,6 +545,17 @@ static int test_tap(void)
     CHECK(home_cover_visible());
     CHECK(stub_selects == 1);
     CHECK(!strcmp(stub_selected, "usb"));
+    // Only a single tap closes the cover: a swipe, a slow drag or a double tap keep it
+    swipe_left();
+    run(500);
+    CHECK(home_cover_visible() && stub_selects == 1);
+    swipe_right();
+    run(500);
+    CHECK(home_cover_visible() && stub_selects == 1);
+    double_tap(120, 120);
+    CHECK(home_cover_visible() && stub_selects == 1);
+    slow_drag();
+    CHECK(home_cover_visible() && stub_selects == 1);
     // b. Remote control buttons: greyed without DACP, a tap on them keeps the cover
     CHECK(remote_check(false));
     stub_remote = true;
@@ -533,6 +567,10 @@ static int test_tap(void)
     tap(120, 120);
     CHECK(!home_cover_visible());
     CHECK(lv_screen_active() == pager);
+    CHECK(stub_selects == 1);
+    // A double tap on the background opens nothing
+    double_tap(BG_X, BG_Y);
+    CHECK(!home_cover_visible());
     CHECK(stub_selects == 1);
     // c. The AirPlay control only switches
     tap(BTN_X, BTN_Y);

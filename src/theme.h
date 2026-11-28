@@ -72,6 +72,11 @@ lv_obj_t *th_label(lv_obj_t *parent, const char *text, const lv_font_t *font, ui
 // Rounded button with a centred label (child 0), press feedback, hit area at least 44 px high
 lv_obj_t *th_pill(lv_obj_t *parent, const char *text, int32_t w, int32_t h, int32_t x, int32_t y, lv_color_t bg,
                   uint32_t fg, lv_event_cb_t cb, void *user);
+// cb(user) once a single tap on obj is certain: a short press that stayed in place and no
+// second touch within TH_TAP_MS. Double taps, swipes, drags and long presses never call it.
+#define TH_TAP_MS 300
+typedef void (*th_tap_cb)(void *user);
+void th_on_tap(lv_obj_t *obj, th_tap_cb cb, void *user);
 // Non-interactive capsule: tinted fill, accent text, optional leading dot
 lv_obj_t *th_chip(lv_obj_t *parent, const char *text, uint32_t accent, bool dot, int32_t x, int32_t y);
 void th_chip_set(lv_obj_t *chip, const char *text, uint32_t accent);

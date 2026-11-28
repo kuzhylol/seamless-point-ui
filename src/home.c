@@ -356,10 +356,10 @@ static void poll_cb(lv_timer_t *t)
     view_update();
 }
 
-// A tap closes the overlay and shows the device screen under it
-static void on_cover_tap(lv_event_t *e)
+// A single tap closes the overlay and shows the device screen under it
+static void on_cover_tap(void *user)
 {
-    (void)e;
+    (void)user;
     home_cover_show(false);
 }
 
@@ -430,7 +430,7 @@ static void now_create(void)
     th_screen_bg(now_view);
     lv_obj_remove_flag(now_view, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(now_view, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(now_view, on_cover_tap, LV_EVENT_SHORT_CLICKED, NULL);
+    th_on_tap(now_view, on_cover_tap, NULL);
     lv_obj_add_event_cb(now_view, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 
     // Cover in the middle, scaled to fit NOW_COVER_BOX with its aspect ratio

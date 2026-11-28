@@ -114,6 +114,91 @@ lv_obj_t *th_pill(lv_obj_t *parent, const char *text, int32_t w, int32_t h, int3
     return b;
 }
 
+// Farther than this between press and release is a drag, LVGL's scroll limit
+#define TH_TAP_SLOP 10
+
+struct tap {
+    th_tap_cb cb;
+    void *user;
+    lv_point_t at;
+};
+
+static lv_timer_t *tap_timer;
+static struct tap *tap_pending;
+static uint32_t tap_last;
+static bool tap_seen;
+
+static bool touching(void)
+{
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED)
+            return true;
+    return false;
+}
+
+static void tap_fire(lv_timer_t *t)
+{
+    struct tap *p = tap_pending;
+
+    lv_timer_pause(t);
+    tap_pending = NULL;
+    if (p && !touching())
+        p->cb(p->user);
+}
+
+static void tap_event(lv_event_t *e)
+{
+    struct tap *p = lv_event_get_user_data(e);
+    lv_indev_t *in = lv_indev_active();
+    lv_point_t pt;
+
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+        // A new touch: the tap before it was the start of something else
+        tap_pending = NULL;
+        if (in)
+            lv_indev_get_point(in, &p->at);
+        break;
+    case LV_EVENT_SHORT_CLICKED:
+        if (!in || lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
+            break;
+        lv_indev_get_point(in, &pt);
+        if (LV_ABS(pt.x - p->at.x) > TH_TAP_SLOP || LV_ABS(pt.y - p->at.y) > TH_TAP_SLOP)
+            break;
+        if (tap_seen && lv_tick_elaps(tap_last) < TH_TAP_MS) {
+            tap_last = lv_tick_get();
+            break;
+        }
+        tap_seen = true;
+        tap_last = lv_tick_get();
+        tap_pending = p;
+        if (!tap_timer)
+            tap_timer = lv_timer_create(tap_fire, TH_TAP_MS, NULL);
+        lv_timer_reset(tap_timer);
+        lv_timer_resume(tap_timer);
+        break;
+    case LV_EVENT_DELETE:
+        if (tap_pending == p)
+            tap_pending = NULL;
+        lv_free(p);
+        break;
+    default:
+        break;
+    }
+}
+
+void th_on_tap(lv_obj_t *obj, th_tap_cb cb, void *user)
+{
+    struct tap *p = lv_malloc_zeroed(sizeof(*p));
+
+    LV_ASSERT_MALLOC(p);
+    if (!p)
+        return;
+    p->cb = cb;
+    p->user = user;
+    lv_obj_add_event_cb(obj, tap_event, LV_EVENT_ALL, p);
+}
+
 lv_obj_t *th_chip(lv_obj_t *parent, const char *text, uint32_t accent, bool dot, int32_t x, int32_t y)
 {
     lv_obj_t *c = lv_obj_create(parent);

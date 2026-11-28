@@ -400,26 +400,21 @@ static void on_long_press(lv_event_t *e)
     ui_long_hold();
 }
 
-// A tap on the tile's background shows this device's cover, without one it does nothing. The arc and the AirPlay control
-// take their own presses, a tileview scroll never clicks, a swipe off either end goes to idle.
-static void on_tile_tap(lv_event_t *e)
+// A single tap on the tile's background shows this device's cover, without one it does nothing. The arc and the
+// AirPlay control take their own presses, a tileview scroll never clicks, a swipe off either end goes to idle.
+static void on_tile_tap(void *user)
 {
-    struct tile *t = lv_event_get_user_data(e);
-    lv_indev_t *in = lv_indev_active();
+    struct tile *t = user;
 
-    if (in && lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
-        return;
     if (meta_select(t->dev.id))
         home_cover_show(true);
 }
 
-// A tap on the streaming chip opens the cover overlay of that device, with or without art yet
-static void on_chip_tap(lv_event_t *e)
+// A single tap on the streaming chip opens the cover overlay of that device, with or without art yet
+static void on_chip_tap(void *user)
 {
-    struct tile *t = lv_event_get_user_data(e);
-    lv_indev_t *in = lv_indev_active();
-    if (in && lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
-        return;
+    struct tile *t = user;
+
     if (meta_pick(t->dev.id))
         home_cover_open();
 }
@@ -459,7 +454,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->vol_moved = false;
     t->vol_write_at = lv_tick_get() - SP_VOL_WRITE_MS;
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
-    lv_obj_add_event_cb(tile, on_tile_tap, LV_EVENT_SHORT_CLICKED, t);
+    th_on_tap(tile, on_tile_tap, t);
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes
@@ -498,7 +493,7 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     th_name(t->conn, "streaming");
     lv_obj_add_flag(t->conn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(t->conn, SP_CONN_PAD);
-    lv_obj_add_event_cb(t->conn, on_chip_tap, LV_EVENT_SHORT_CLICKED, t);
+    th_on_tap(t->conn, on_chip_tap, t);
     // Sender names are UTF-8 ("Oleh’s iPhone"), one line
     conn_lbl = lv_obj_get_child(t->conn, -1);
     lv_obj_set_style_text_font(conn_lbl, font_small(), 0);

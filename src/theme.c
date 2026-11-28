@@ -1,6 +1,7 @@
 #include "theme.h"
 
 #include <string.h>
+#include "font.h"
 #include "grad.h"
 
 // Release eases back, the press itself shows at once: a slow press-in feels like lag
@@ -223,7 +224,7 @@ lv_obj_t *th_chip(lv_obj_t *parent, const char *text, uint32_t accent, bool dot,
         lv_obj_remove_flag(d, LV_OBJ_FLAG_CLICKABLE);
     }
     l = lv_label_create(c);
-    lv_obj_set_style_text_font(l, TH_FONT_CAPTION, 0);
+    lv_obj_set_style_text_font(l, font_small(), 0);
     lv_label_set_text(l, "");
     th_chip_set(c, text, accent);
     lv_obj_align(c, LV_ALIGN_CENTER, x, y);

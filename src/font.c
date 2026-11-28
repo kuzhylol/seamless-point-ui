@@ -2,9 +2,11 @@
 
 #include <stdlib.h>
 
-// Fonts from ttf-dejavu-sans and ttf-wqy-zenhei, SP_UI_FONT / SP_UI_FONT_CJK override
+// Fonts from ttf-dejavu-sans, ttf-wqy-zenhei and ttf-ubuntu-sans, SP_UI_FONT, SP_UI_FONT_CJK
+// and SP_UI_FONT_UI override
 #define FONT_TEXT "/usr/share/fonts/truetype/DejaVuSans.ttf"
 #define FONT_CJK "/usr/share/fonts/truetype/wqy-zenhei.ttc"
+#define FONT_UI "/usr/share/fonts/truetype/Ubuntu-M.ttf"
 #define FONT_SIZE 14
 #define FONT_SMALL 12
 
@@ -53,12 +55,29 @@ const lv_font_t *font_text(void)
 #endif
 }
 
+// Ubuntu Medium has no glyphs in the LVGL symbol range, they come from next, NULL without the file
+static const lv_font_t *ui_font(uint32_t size, const lv_font_t *next)
+{
+#if LV_USE_FREETYPE
+    lv_font_t *ui = load(env_or("SP_UI_FONT_UI", FONT_UI), size);
+
+    if (ui)
+        ui->fallback = next;
+    return ui;
+#else
+    (void)size;
+    (void)next;
+    return NULL;
+#endif
+}
+
 const lv_font_t *font_small(void)
 {
 #if LV_FONT_MONTSERRAT_12
-    // Montserrat first: the UI's Latin and the LVGL symbols (DejaVu has its own U+F001),
-    // the FreeType fonts for everything else in a sender's name
+    // Montserrat before DejaVu: the LVGL symbols (DejaVu has its own U+F001), the FreeType
+    // fonts for everything else in a sender's name
     static lv_font_t font;
+    static const lv_font_t *ui;
     static bool ready;
 
     if (!ready) {
@@ -67,9 +86,22 @@ const lv_font_t *font_small(void)
 #if LV_USE_FREETYPE
         font.fallback = chain(FONT_SMALL, NULL);
 #endif
+        ui = ui_font(FONT_SMALL, &font);
     }
-    return &font;
+    return ui ? ui : &font;
 #else
     return LV_FONT_DEFAULT;
 #endif
+}
+
+const lv_font_t *font_body(void)
+{
+    static const lv_font_t *ui;
+    static bool ready;
+
+    if (!ready) {
+        ready = true;
+        ui = ui_font(FONT_SIZE, LV_FONT_DEFAULT);
+    }
+    return ui ? ui : LV_FONT_DEFAULT;
 }

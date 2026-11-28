@@ -451,7 +451,7 @@ static lv_obj_t *segment_create(lv_obj_t *btn, int i)
     lv_obj_align(h, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, i ? -3 : 3, 0);
     lv_obj_set_style_radius(h, LV_RADIUS_CIRCLE, 0);
     lv_obj_remove_flag(h, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    th_label(h, i ? "Classic" : "AirPlay 2", TH_FONT_CAPTION, TH_TEXT_2, 0, 0);
+    th_label(h, i ? "Classic" : "AirPlay 2", font_small(), TH_TEXT_2, 0, 0);
     return h;
 }
 

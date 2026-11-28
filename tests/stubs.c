@@ -211,6 +211,10 @@ const lv_font_t *font_small(void)
 {
     return LV_FONT_DEFAULT;
 }
+const lv_font_t *font_body(void)
+{
+    return LV_FONT_DEFAULT;
+}
 
 void gesture_open(const char *path)
 {

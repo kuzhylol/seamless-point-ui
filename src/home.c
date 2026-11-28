@@ -536,7 +536,7 @@ void home_init(lv_obj_t *pager)
 
     mark_create();
     th_label(content, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, IDLE_NAME_Y);
-    ip_lbl = th_label(content, "", TH_FONT_BODY, TH_TEXT_2, 0, IDLE_IP_Y);
+    ip_lbl = th_label(content, "", font_body(), TH_TEXT_2, 0, IDLE_IP_Y);
 
     // Both round buttons and their captions stay inside the circle, the touch margins must not overlap
     b = th_pill(content, LV_SYMBOL_AUDIO, IDLE_BTN_D, IDLE_BTN_D, -IDLE_BTN_DX, IDLE_BTN_Y, lv_color_hex(TH_PRIMARY),
@@ -546,7 +546,7 @@ void home_init(lv_obj_t *pager)
     lv_obj_set_style_border_color(b, lv_color_hex(TH_AP2), 0);
     lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "devices");
-    dev_cap = th_label(content, "Devices", TH_FONT_CAPTION, TH_TEXT_2, -IDLE_BTN_DX, IDLE_CAP_Y);
+    dev_cap = th_label(content, "Devices", font_small(), TH_TEXT_2, -IDLE_BTN_DX, IDLE_CAP_Y);
     b = th_pill(content, LV_SYMBOL_BLUETOOTH, IDLE_BTN_D, IDLE_BTN_D, IDLE_BTN_DX, IDLE_BTN_Y,
                 lv_color_hex(TH_SURFACE_HI), TH_BT, on_bluetooth, NULL);
     bt_btn = b;
@@ -554,7 +554,7 @@ void home_init(lv_obj_t *pager)
     lv_obj_set_style_border_color(b, lv_color_hex(TH_BT), 0);
     lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "bluetooth");
-    th_label(content, "Bluetooth", TH_FONT_CAPTION, TH_TEXT_2, IDLE_BTN_DX, IDLE_CAP_Y);
+    th_label(content, "Bluetooth", font_small(), TH_TEXT_2, IDLE_BTN_DX, IDLE_CAP_Y);
     // Long press anywhere also opens Bluetooth
     lv_obj_add_event_cb(scr, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 

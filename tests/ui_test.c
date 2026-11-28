@@ -530,6 +530,50 @@ static int test_chip_cover(void)
     run(1500);
     return 0;
 }
+// SP_IDLE_MS of ui.c: back to the active device and its cover without touch
+#define IDLE_MS 15000
+// From a device screen with a cover, a long hold goes to idle and stays there: the cover
+// comes back only on the idle timeout. The panel's own long press key may come with the lift
+// of a press that LVGL took for a tap, or in the middle of LVGL's long press.
+static int hold_from_device(bool lvgl_hold)
+{
+    int selects;
+
+    // As after a touch: no idle timeout pending
+    lv_display_trigger_activity(NULL);
+    cover(true);
+    lv_screen_load(pager);
+    run(400);
+    home_cover_show(false);
+    run(500);
+    CHECK(lv_screen_active() == pager && !home_cover_visible());
+    selects = stub_selects;
+    press(BG_X, BG_Y);
+    if (lvgl_hold) {
+        run(700);
+        stub_gesture = true;
+        run(300);
+        down = false;
+    } else {
+        run(250);
+        down = false;
+        stub_gesture = true;
+    }
+    run(1500);
+    CHECK(home_active());
+    CHECK(!home_cover_visible());
+    CHECK(stub_selects == selects);
+    run(IDLE_MS + 1000);
+    CHECK(home_cover_visible());
+    home_cover_show(false);
+    cover(false);
+    run(500);
+    return 0;
+}
+static int test_hold_idle(void)
+{
+    return hold_from_device(true) || hold_from_device(false);
+}
 static int test_tap(void)
 {
     int selects, toasts;
@@ -612,7 +656,7 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack

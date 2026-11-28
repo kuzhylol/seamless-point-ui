@@ -800,6 +800,8 @@ static void poll_cb(lv_timer_t *timer)
 
 void ui_long_hold(void)
 {
+    // The panel's long press key can come with the lift of a press that LVGL took for a tap
+    th_tap_cancel();
     if (held && lv_tick_elaps(last_hold) < SP_HOLD_DEBOUNCE_MS)
         return;
     held = true;

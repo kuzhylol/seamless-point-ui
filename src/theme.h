@@ -77,6 +77,9 @@ lv_obj_t *th_pill(lv_obj_t *parent, const char *text, int32_t w, int32_t h, int3
 #define TH_TAP_MS 300
 typedef void (*th_tap_cb)(void *user);
 void th_on_tap(lv_obj_t *obj, th_tap_cb cb, void *user);
+// A long hold took over the touch: drops a tap still waiting to count, and the lift of this
+// touch is no tap either
+void th_tap_cancel(void);
 // Non-interactive capsule: tinted fill, accent text, optional leading dot
 lv_obj_t *th_chip(lv_obj_t *parent, const char *text, uint32_t accent, bool dot, int32_t x, int32_t y);
 void th_chip_set(lv_obj_t *chip, const char *text, uint32_t accent);

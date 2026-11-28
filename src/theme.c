@@ -128,6 +128,8 @@ static lv_timer_t *tap_timer;
 static struct tap *tap_pending;
 static uint32_t tap_last;
 static bool tap_seen;
+// Until the next press: a long hold of this touch
+static bool tap_held;
 
 static bool touching(void)
 {
@@ -157,11 +159,12 @@ static void tap_event(lv_event_t *e)
     case LV_EVENT_PRESSED:
         // A new touch: the tap before it was the start of something else
         tap_pending = NULL;
+        tap_held = false;
         if (in)
             lv_indev_get_point(in, &p->at);
         break;
     case LV_EVENT_SHORT_CLICKED:
-        if (!in || lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
+        if (tap_held || !in || lv_indev_get_gesture_dir(in) != LV_DIR_NONE)
             break;
         lv_indev_get_point(in, &pt);
         if (LV_ABS(pt.x - p->at.x) > TH_TAP_SLOP || LV_ABS(pt.y - p->at.y) > TH_TAP_SLOP)
@@ -186,6 +189,12 @@ static void tap_event(lv_event_t *e)
     default:
         break;
     }
+}
+
+void th_tap_cancel(void)
+{
+    tap_pending = NULL;
+    tap_held = true;
 }
 
 void th_on_tap(lv_obj_t *obj, th_tap_cb cb, void *user)

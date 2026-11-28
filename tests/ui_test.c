@@ -602,6 +602,62 @@ static int test_device_activity(void)
     run(500);
     return 0;
 }
+// The hearing warning's buttons
+#define LOUD_CANCEL_X (120 - 50)
+#define LOUD_RAISE_X (120 + 50)
+#define LOUD_BTN_Y (120 + 50)
+// Above 80% a device waits for a confirmation, which lasts 20 hours for that device
+static int test_loud(void)
+{
+    lv_display_trigger_activity(NULL);
+    stub_ndevs = 1;
+    stub_vol = 80;
+    run(3000);
+    CHECK(!ui_loud_asking());
+    // A volume key at 80%: it stays there and the warning asks
+    ui_media_key(NULL, false, KEY_VOLUMEUP, 1);
+    CHECK(ui_loud_asking() && stub_vol_set == 80);
+    // As a finger would: the warning is drawn before it can be tapped
+    run(100);
+    tap(LOUD_CANCEL_X, LOUD_BTN_Y);
+    CHECK(!ui_loud_asking() && stub_vol_set == 80);
+    // The sender raises it to 95%: back to 80% and asked again
+    stub_vol = 95;
+    run(1000);
+    CHECK(ui_loud_asking() && stub_vol_set == 80);
+    stub_vol = 80;
+    run(1000);
+    // Raise goes to what was asked for, from then on it goes up freely
+    tap(LOUD_RAISE_X, LOUD_BTN_Y);
+    CHECK(!ui_loud_asking() && stub_vol_set == 95);
+    stub_vol = 95;
+    run(1000);
+    ui_media_key(NULL, false, KEY_VOLUMEUP, 1);
+    CHECK(!ui_loud_asking() && stub_vol_set == 100);
+    stub_vol = 100;
+    run(1000);
+    CHECK(!ui_loud_asking());
+    // 20 hours later it asks again
+    now += 20UL * 60UL * 60UL * 1000UL;
+    run(1000);
+    CHECK(ui_loud_asking() && stub_vol_set == 80);
+    tap(LOUD_CANCEL_X, LOUD_BTN_Y);
+    // Each device on its own: a speaker never confirmed asks for itself
+    stub_vol = 80;
+    stub_bt_only = true;
+    run(3000);
+    CHECK(!ui_loud_asking());
+    ui_media_key("bt1", true, KEY_VOLUMEUP, 1);
+    CHECK(ui_loud_asking() && stub_vol_set == 80 && !strcmp(stub_vol_dev, "bt1"));
+    run(100);
+    tap(LOUD_CANCEL_X, LOUD_BTN_Y);
+    CHECK(!ui_loud_asking());
+    stub_bt_only = false;
+    stub_ndevs = 2;
+    stub_vol = -1;
+    run(3000);
+    return 0;
+}
 // Keys of the USB headset and the Bluetooth speakers
 static int test_keys(void)
 {
@@ -718,7 +774,7 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_hold_idle() || test_device_activity() || test_keys() || test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_device_activity() || test_keys() || test_loud() || test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack

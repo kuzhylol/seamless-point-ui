@@ -7,6 +7,7 @@
 #include "airplay.h"
 #include "bt_ui.h"
 #include "dim.h"
+#include "font.h"
 #include "gesture.h"
 #include "grad.h"
 #include "home.h"
@@ -17,6 +18,15 @@
 
 // Volume ramp: 270 degrees with the gap at the bottom
 #define SP_VOL_WIDTH 14
+// Hearing protection: above this a device's volume waits for a confirmation on the screen,
+// which then lasts this long for that device
+#define SP_LOUD_PCT 80
+#define SP_LOUD_OK_MS (20UL * 60UL * 60UL * 1000UL)
+// The warning's two buttons, inside the 240 px circle
+#define SP_LOUD_BTN_W 84
+#define SP_LOUD_BTN_H 36
+#define SP_LOUD_BTN_DX 50
+#define SP_LOUD_BTN_Y 50
 // One volume key press moves the volume this many percent
 #define SP_KEY_VOL_STEP 5
 // Bottom of the knob's gradient and its rim
@@ -176,6 +186,9 @@ static uint32_t idle_time(void)
     return idle;
 }
 
+static bool loud_check(struct tile *t, int want);
+static void volume_write(struct tile *t, int v);
+
 static void volume_refresh(struct tile *t, bool anim)
 {
     int v;
@@ -191,6 +204,11 @@ static void volume_refresh(struct tile *t, bool anim)
         lv_obj_add_state(t->vol, LV_STATE_DISABLED);
         hero_set(t, v);
         return;
+    }
+    // Raised on the device or by its sender without a confirmation: back to the limit
+    if (!loud_check(t, v)) {
+        v = SP_LOUD_PCT;
+        volume_write(t, v);
     }
     // A ramp that was greyed out has no position to ease from
     if (lv_obj_has_state(t->vol, LV_STATE_DISABLED))
@@ -325,6 +343,122 @@ static void volume_write(struct tile *t, int v)
     volume_set(&t->dev, v);
 }
 
+// Confirmations of a loud volume, per device id, since when
+static struct {
+    char id[sizeof(((struct airplay_dev *)0)->id)];
+    uint32_t at;
+} loud_ok[AIRPLAY_DEV_MAX];
+static lv_obj_t *loud_box;
+// The device the warning asks for and the volume it was asked to go to
+static char loud_id[sizeof(((struct airplay_dev *)0)->id)];
+static int loud_want;
+
+static bool loud_allowed(const char *id)
+{
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++)
+        if (loud_ok[i].id[0] && !strcmp(loud_ok[i].id, id))
+            return lv_tick_elaps(loud_ok[i].at) < SP_LOUD_OK_MS;
+    return false;
+}
+
+// Its own entry, else a free one, else the oldest
+static void loud_confirm(const char *id)
+{
+    int slot = 0;
+
+    for (int i = 0; i < AIRPLAY_DEV_MAX; i++) {
+        if (!strcmp(loud_ok[i].id, id)) {
+            slot = i;
+            break;
+        }
+        if (!loud_ok[i].id[0] || (loud_ok[slot].id[0] && lv_tick_elaps(loud_ok[i].at) > lv_tick_elaps(loud_ok[slot].at)))
+            slot = i;
+    }
+    snprintf(loud_ok[slot].id, sizeof(loud_ok[slot].id), "%s", id);
+    loud_ok[slot].at = lv_tick_get();
+}
+
+static struct tile *tile_by_id(const char *id)
+{
+    for (int i = 0; i < ntiles; i++)
+        if (!strcmp(tiles[i].dev.id, id))
+            return &tiles[i];
+    return NULL;
+}
+
+static void on_loud_raise(lv_event_t *e)
+{
+    struct tile *t = tile_by_id(loud_id);
+
+    (void)e;
+    lv_obj_add_flag(loud_box, LV_OBJ_FLAG_HIDDEN);
+    loud_confirm(loud_id);
+    fprintf(stderr, "seamless-point-ui: %s: loud volume confirmed, %d%%\n", loud_id, loud_want);
+    if (t) {
+        volume_write(t, loud_want);
+        th_arc_to(t->vol, loud_want, true);
+        hero_set(t, loud_want);
+    }
+}
+
+static void on_loud_cancel(lv_event_t *e)
+{
+    (void)e;
+    lv_obj_add_flag(loud_box, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Over every screen and the cover, takes every press while it shows
+static void loud_create(void)
+{
+    lv_obj_t *l;
+
+    loud_box = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(loud_box);
+    lv_obj_set_size(loud_box, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(loud_box, lv_color_hex(TH_BG), 0);
+    lv_obj_set_style_bg_opa(loud_box, LV_OPA_90, 0);
+    lv_obj_remove_flag(loud_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(loud_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    th_name(loud_box, "loud-warning");
+    th_label(loud_box, LV_SYMBOL_WARNING, TH_FONT_ICON, TH_WARNING, 0, -64);
+    l = th_label(loud_box, "High volume can damage your hearing", font_body(), TH_TEXT, 0, -22);
+    lv_obj_set_width(l, 176);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    th_label(loud_box, "Raise it above 80%?", font_small(), TH_TEXT_2, 0, 14);
+    th_pill(loud_box, "Cancel", SP_LOUD_BTN_W, SP_LOUD_BTN_H, -SP_LOUD_BTN_DX, SP_LOUD_BTN_Y,
+            lv_color_hex(TH_SURFACE_HI), TH_TEXT, on_loud_cancel, NULL);
+    th_pill(loud_box, "Raise", SP_LOUD_BTN_W, SP_LOUD_BTN_H, SP_LOUD_BTN_DX, SP_LOUD_BTN_Y,
+            lv_color_hex(TH_DANGER), TH_ON_ACCENT, on_loud_raise, NULL);
+}
+
+// True when the device may go to want. Else the warning asks for it, and the caller keeps the
+// volume at SP_LOUD_PCT until it is confirmed. One device is asked for at a time.
+static bool loud_check(struct tile *t, int want)
+{
+    if (want <= SP_LOUD_PCT || loud_allowed(t->dev.id))
+        return true;
+    if (!loud_box)
+        loud_create();
+    if (lv_obj_has_flag(loud_box, LV_OBJ_FLAG_HIDDEN)) {
+        snprintf(loud_id, sizeof(loud_id), "%s", t->dev.id);
+        loud_want = want;
+        lv_obj_remove_flag(loud_box, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(loud_box);
+        fprintf(stderr, "seamless-point-ui: %s: %d%% waits for the loud volume warning\n", t->dev.id, want);
+        dim_wake();
+        device_activity();
+    } else if (!strcmp(loud_id, t->dev.id)) {
+        loud_want = want;
+    }
+    return false;
+}
+
+bool ui_loud_asking(void)
+{
+    return loud_box && !lv_obj_has_flag(loud_box, LV_OBJ_FLAG_HIDDEN);
+}
+
 
 // The tile a key belongs to: "usb" for the USB headset, else the Bluetooth speaker of that
 // name, the one with a sender first when two share it
@@ -357,6 +491,8 @@ static void volume_step(struct tile *t, int delta)
     if (v < 0)
         return;
     v = LV_CLAMP(0, v + delta, 100);
+    if (!loud_check(t, v))
+        v = SP_LOUD_PCT;
     volume_write(t, v);
     th_arc_to(t->vol, v, true);
     hero_set(t, v);
@@ -426,6 +562,10 @@ static void on_volume(lv_event_t *e)
     struct tile *t = lv_event_get_user_data(e);
     int v = lv_arc_get_value(t->vol);
 
+    if (!loud_check(t, v)) {
+        v = SP_LOUD_PCT;
+        lv_arc_set_value(t->vol, v);
+    }
     t->vol_moved = true;
     t->vol_moved_at = lv_tick_get();
     hero_set(t, v);

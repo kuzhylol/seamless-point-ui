@@ -12,5 +12,8 @@ void ui_long_hold(void);
 // name (keys.h): play, pause, next and previous go to the device's sender, volume keys step
 // its volume. Counts as activity, as the volume changes and commands of the senders do.
 void ui_media_key(const char *name, bool bt, int code, int value);
+// The hearing warning shows: a device was to go above 80% without a confirmation in the last
+// 20 hours. It stays at 80% until Raise is tapped.
+bool ui_loud_asking(void);
 
 #endif /* SP_UI_H */

@@ -29,6 +29,9 @@
 // The tile's background, left of the volume value and inside the ring
 #define BG_X 70
 #define BG_Y 120
+// The streaming chip opens the cover overlay of its device, with or without art
+#define CHIP_X 120
+#define CHIP_Y 154
 
 static uint32_t now = 1000;
 static bool down;
@@ -144,6 +147,7 @@ static void press(int32_t x, int32_t y)
 }
 
 // A tap, then the wait until it counts as a single tap (th_on_tap)
+static void chip_open(void);
 static void tap(int32_t x, int32_t y)
 {
     press(x, y);
@@ -363,7 +367,7 @@ static int test_progress(void)
     stub_pos = 20;
     cover(true);
     run(300);
-    tap(BG_X, BG_Y);
+    chip_open();
     CHECK(home_cover_visible());
     run(300);
     cover_view = lv_layer_top();
@@ -438,7 +442,7 @@ static int test_track_change(void)
     snprintf(stub_last_dev, sizeof(stub_last_dev), "usb");
     cover(true);
     run(300);
-    tap(BG_X, BG_Y);
+    tap(CHIP_X, CHIP_Y);
     CHECK(home_cover_visible());
     cover(false);
     for (int i = 0; i < 20; i++) {
@@ -469,9 +473,17 @@ static int test_track_change(void)
     stub_last_dev[0] = '\0';
     return 0;
 }
-// The streaming chip opens the cover overlay of its device, with or without art
-#define CHIP_X 120
-#define CHIP_Y 154
+// A sender connects to the USB device, its streaming chip opens the cover, the sender leaves
+static void chip_open(void)
+{
+    lv_screen_load(pager);
+    lv_tileview_set_tile_by_index(tv, 0, 0, LV_ANIM_OFF);
+    stub_clients = 1;
+    run(3000);
+    tap(CHIP_X, CHIP_Y);
+    stub_clients = 0;
+    run(100);
+}
 static int test_chip_cover(void)
 {
     int selects;
@@ -752,11 +764,14 @@ static int test_tap(void)
     lv_screen_load(pager);
     run(400);
     CHECK(tile_index() == 0);
-    // a. Tap on the background: this device is picked and its cover shows
+    // a. A tap on the background does nothing, the streaming chip opens the cover
     cover(true);
     run(200);
     CHECK(!home_cover_visible());
     tap(BG_X, BG_Y);
+    CHECK(!home_cover_visible());
+    CHECK(stub_selects == 0);
+    chip_open();
     CHECK(home_cover_visible());
     CHECK(stub_selects == 1);
     CHECK(!strcmp(stub_selected, "usb"));
@@ -815,7 +830,7 @@ static int test_tap(void)
     toasts = (int)lv_obj_get_child_count(lv_layer_top());
     selects = stub_selects;
     tap(BG_X, BG_Y);
-    CHECK(stub_selects == selects + 1);
+    CHECK(stub_selects == selects);
     CHECK(!home_cover_visible());
     CHECK((int)lv_obj_get_child_count(lv_layer_top()) == toasts);
     // A long hold on the background is still a long hold, no tap
@@ -920,7 +935,7 @@ static int test_btconnect(bool v1)
     cover(true);
     run(SETTLE_MS);
     CHECK(!bt_change(2));
-    tap(BG_X, BG_Y);
+    chip_open();
     CHECK(home_cover_visible());
     CHECK(!bt_change(1));
     cover(false);

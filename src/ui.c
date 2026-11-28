@@ -798,17 +798,8 @@ static void on_long_press(lv_event_t *e)
     ui_long_hold();
 }
 
-// A single tap on the tile's background shows this device's cover, without one it does nothing. The arc and the
-// AirPlay control take their own presses, a tileview scroll never clicks, a swipe off either end goes to idle.
-static void on_tile_tap(void *user)
-{
-    struct tile *t = user;
-
-    if (meta_select(t->dev.id))
-        home_cover_show(true);
-}
-
-// A single tap on the streaming chip opens the cover overlay of that device, with or without art yet
+// A single tap on the streaming chip opens the cover overlay of that device, with or without art yet.
+// It is the only way there by touch: the tile's background takes no tap.
 static void on_chip_tap(void *user)
 {
     struct tile *t = user;
@@ -852,7 +843,6 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->vol_moved = false;
     t->vol_write_at = lv_tick_get() - SP_VOL_WRITE_MS;
     lv_obj_add_event_cb(tile, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
-    th_on_tap(tile, on_tile_tap, t);
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes

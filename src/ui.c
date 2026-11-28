@@ -16,13 +16,13 @@
 // Volume ramp: 270 degrees with the gap at the bottom
 #define SP_VOL_WIDTH 14
 // Everything below stays inside the ramp's inner circle (r = 100)
-#define SP_CHIP_Y (-78)
+#define SP_CHIP_Y (-72)
 // Same spinner as the Bluetooth scan, at the top in place of the transport chip while switching
 #define SP_SPIN 18
-#define SP_NAME_Y (-50)
+#define SP_NAME_Y (-44)
 #define SP_NAME_W 150
-#define SP_HERO_Y (-6)
-#define SP_CONN_Y 28
+#define SP_HERO_Y 0
+#define SP_CONN_Y 34
 // The sender's name in the streaming chip ends in dots, the chip stays inside r 100
 #define SP_CONN_TEXT_W 150
 // Touch margin around the 22 px chip
@@ -30,7 +30,7 @@
 // AirPlay version: one button, two segments, any tap toggles
 #define SP_SEG_W 128
 #define SP_SEG_H 34
-#define SP_SEG_Y 64
+#define SP_SEG_Y 70
 #define SP_SEG_HALF_W 61
 #define SP_SEG_HALF_H 28
 #define SP_DOT 6

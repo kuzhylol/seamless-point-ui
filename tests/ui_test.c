@@ -24,7 +24,7 @@
     } while (0)
 // The pager's AirPlay version control, centre +64
 #define BTN_X 120
-#define BTN_Y 184
+#define BTN_Y 190
 // The tile's background, left of the volume value and inside the ring
 #define BG_X 70
 #define BG_Y 120
@@ -470,7 +470,7 @@ static int test_track_change(void)
 }
 // The streaming chip opens the cover overlay of its device, with or without art
 #define CHIP_X 120
-#define CHIP_Y 148
+#define CHIP_Y 154
 static int test_chip_cover(void)
 {
     int selects;

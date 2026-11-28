@@ -23,6 +23,7 @@ extern bool stub_timed;      // meta_now() tells position and length
 extern double stub_pos;      // meta_position() result
 extern int stub_remotes;     // meta_remote() calls
 extern char stub_remote_cmd[16]; // command of the last meta_remote()
+extern unsigned stub_meta_activity; // meta_activity() result
 extern int stub_clients;     // clients of the USB device
 extern char stub_sender[64]; // meta_sender() result
 extern char stub_last_dev[32]; // meta_last_device() result

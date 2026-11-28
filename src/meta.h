@@ -62,4 +62,6 @@ const char *meta_host_label(const struct meta_now *now);
 double meta_position(const struct meta_now *now);
 // Send a command ("playpause", "nextitem", "previtem") to that device's source, over DACP or, for AirPlay 2, the <device>.remote FIFO
 bool meta_remote(const char *cmd);
+// Changes when a sender changes its volume, pauses or resumes, on any device
+unsigned meta_activity(void);
 #endif /* SP_META_H */

@@ -101,6 +101,11 @@ static int pending;
 static lv_timer_t *poll_timer;
 static lv_timer_t *gesture_timer;
 static lv_timer_t *vol_timer;
+// Last time a device did something without touch: a volume change, a key, a sender's
+// command, a device or sender coming or going. The idle timeout counts from it as well.
+static uint32_t device_at;
+static bool device_seen;
+static unsigned meta_seen;
 static uint32_t last_hold;
 static bool held;
 // AirPlay clients per device at the last poll, to see new connections
@@ -151,6 +156,22 @@ static void hero_set(struct tile *t, int v)
 
 // Hardware volume into the ramp. A change from elsewhere (the sender, the speaker's
 // buttons) eases the ramp there with anim, the number shows the new value at once.
+static void device_activity(void)
+{
+    device_at = lv_tick_get();
+    device_seen = true;
+}
+
+// Since the last touch or the last thing a device did, whichever is later
+static uint32_t idle_time(void)
+{
+    uint32_t idle = lv_display_get_inactive_time(NULL);
+
+    if (device_seen && lv_tick_elaps(device_at) < idle)
+        idle = lv_tick_elaps(device_at);
+    return idle;
+}
+
 static void volume_refresh(struct tile *t, bool anim)
 {
     int v;
@@ -171,8 +192,11 @@ static void volume_refresh(struct tile *t, bool anim)
     if (lv_obj_has_state(t->vol, LV_STATE_DISABLED))
         anim = false;
     lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
-    if (lv_arc_get_value(t->vol) != v)
+    // Changed on the device or by its sender: that is activity too
+    if (lv_arc_get_value(t->vol) != v) {
+        device_activity();
         th_arc_to(t->vol, v, anim);
+    }
     hero_set(t, v);
 }
 
@@ -679,6 +703,8 @@ static void clients_track(struct airplay_dev *devs, int n)
         // Short status connections never count
         if (streak[j] < SP_CLIENT_POLLS)
             devs[j].clients = 0;
+        if (devs[j].clients != prev)
+            device_activity();
         if (devs[j].clients > prev) {
             id_copy(focus_id, devs[j].id);
             id_copy(recent_id, devs[j].id);
@@ -748,6 +774,7 @@ static void poll_cb(lv_timer_t *timer)
                     break;
                 }
             tiles_build(devs, n);
+            device_activity();
         }
     } else {
         pending = 0;
@@ -776,7 +803,11 @@ static void poll_cb(lv_timer_t *timer)
     // Not lv_display_trigger_activity(): that would also hold the screen off for touch
     if (focused && lv_tick_elaps(focus_at) > SP_IDLE_MS)
         focused = false;
-    if (lv_display_get_inactive_time(NULL) > (bt_ui_active() ? SP_BT_IDLE_MS : SP_IDLE_MS) && !focused) {
+    if (meta_activity() != meta_seen) {
+        meta_seen = meta_activity();
+        device_activity();
+    }
+    if (idle_time() > (bt_ui_active() ? SP_BT_IDLE_MS : SP_IDLE_MS) && !focused) {
         // A running scan, pairing or connect is waited on without touching: not idle
         if (bt_ui_active() && bt_ui_working()) {
             lv_display_trigger_activity(NULL);

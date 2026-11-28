@@ -32,6 +32,7 @@ int stub_vol = -1;
 bool stub_remote;
 int stub_remotes;
 char stub_remote_cmd[16];
+unsigned stub_meta_activity;
 int stub_clients;
 char stub_sender[64];
 char stub_last_dev[32];
@@ -214,6 +215,10 @@ const lv_font_t *font_small(void)
 const lv_font_t *font_body(void)
 {
     return LV_FONT_DEFAULT;
+}
+unsigned meta_activity(void)
+{
+    return stub_meta_activity;
 }
 
 void gesture_open(const char *path)

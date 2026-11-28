@@ -574,6 +574,33 @@ static int test_hold_idle(void)
 {
     return hold_from_device(true) || hold_from_device(false);
 }
+// The timeout to the cover counts from the last touch or the last thing a device did
+static int test_device_activity(void)
+{
+    lv_display_trigger_activity(NULL);
+    stub_vol = 50;
+    cover(true);
+    lv_screen_load(pager);
+    run(400);
+    home_cover_show(false);
+    run(500);
+    // The volume changes on the device 10 s after the touch: no cover 15 s after the touch
+    run(10000);
+    stub_vol = 40;
+    run(6000);
+    CHECK(!home_cover_visible());
+    // A sender's command (volume, pause) holds it off the same way
+    stub_meta_activity++;
+    run(12000);
+    CHECK(!home_cover_visible());
+    run(4000);
+    CHECK(home_cover_visible());
+    home_cover_show(false);
+    cover(false);
+    stub_vol = -1;
+    run(500);
+    return 0;
+}
 static int test_tap(void)
 {
     int selects, toasts;
@@ -656,7 +683,7 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_hold_idle() || test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_device_activity() || test_track_change() || test_chip_cover();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack

@@ -58,6 +58,9 @@
 // The bar and the times stay up this long when a new track has no position yet
 #define NOW_TIMED_GRACE_MS 3000
 
+// The cover overlay fades in and out over this long
+#define NOW_FADE_MS 200
+
 // Idle content, moved up to leave room for the two round buttons
 #define IDLE_NAME_Y (-20)
 #define IDLE_IP_Y 2
@@ -111,6 +114,8 @@ static uint32_t text_wait_at;
 static bool text_waiting;
 static uint8_t *cover_px;
 static lv_image_dsc_t cover_dsc;
+// The overlay is wanted, it may still be fading in or out
+static bool now_shown;
 // Since when the cover is gone while the old one still shows, 0 when it is not
 static uint32_t gone_at;
 // Since when the source tells no position and length, 0 while it does
@@ -324,6 +329,35 @@ static void now_update(void)
         lv_label_set_text(play_lbl, sym);
 }
 
+static void fade_cb(void *obj, int32_t v)
+{
+    lv_obj_set_style_opa(obj, (lv_opa_t)v, 0);
+}
+
+static void fade_done(lv_anim_t *a)
+{
+    if (!now_shown)
+        lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
+}
+
+// From the current opacity, so a fade that turns back midway does not jump
+static void now_fade(bool show)
+{
+    lv_anim_t a;
+
+    now_shown = show;
+    if (show)
+        lv_obj_remove_flag(now_view, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, now_view);
+    lv_anim_set_exec_cb(&a, fade_cb);
+    lv_anim_set_values(&a, lv_obj_get_style_opa(now_view, 0), show ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_anim_set_duration(&a, NOW_FADE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, fade_done);
+    lv_anim_start(&a);
+}
+
 // Now playing overlay on LVGL's top layer, above whatever screen is loaded
 static void view_update(void)
 {
@@ -336,8 +370,8 @@ static void view_update(void)
     if (cover_px || !meta_now())
         cover_bare = false;
     show_now = cover_on && (cover_px || cover_bare);
-    if (show_now == lv_obj_has_flag(now_view, LV_OBJ_FLAG_HIDDEN))
-        lv_obj_set_flag(now_view, LV_OBJ_FLAG_HIDDEN, !show_now);
+    if (show_now != now_shown)
+        now_fade(show_now);
 }
 
 static void poll_cb(lv_timer_t *t)
@@ -430,6 +464,7 @@ static void now_create(void)
     th_screen_bg(now_view);
     lv_obj_remove_flag(now_view, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(now_view, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(now_view, LV_OPA_TRANSP, 0);
     th_on_tap(now_view, on_cover_tap, NULL);
     lv_obj_add_event_cb(now_view, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 
@@ -570,7 +605,7 @@ void home_cover_open(void)
 }
 bool home_cover_visible(void)
 {
-    return !lv_obj_has_flag(now_view, LV_OBJ_FLAG_HIDDEN);
+    return now_shown;
 }
 
 bool home_has_cover(void)

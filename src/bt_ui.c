@@ -278,6 +278,11 @@ static lv_obj_t *list_create(int32_t y, int32_t h, bool top)
     return cont;
 }
 
+static bool list_busy(void)
+{
+    return pointer_down() || lv_obj_is_scrolling(list);
+}
+
 static void rows_fill(const struct bt_dev *d, int n, bool paired)
 {
     // The position stays while the user is scrolling, else the list starts at the top
@@ -319,7 +324,7 @@ static void list_refresh(void)
     int n = bt_paired(d, BT_DEV_MAX);
 
     connected_first(d, n);
-    if (!same_rows(d, n) || !lv_obj_get_child_count(list))
+    if ((!same_rows(d, n) || !lv_obj_get_child_count(list)) && !list_busy())
         rows_fill(d, n, true);
     text_sync(status, n ? "" : "No paired speakers");
 }
@@ -361,7 +366,7 @@ static void scan_refresh(void)
     int n = bt_found(d, BT_DEV_MAX);
     bool running = bt_busy();
 
-    if (!same_rows(d, n))
+    if (!same_rows(d, n) && !list_busy())
         rows_fill(d, n, false);
     text_sync(action_lbl, running ? "Stop" : "Search again");
     text_sync(status, running || n ? "" : "No speakers found");

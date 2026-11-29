@@ -1083,6 +1083,11 @@ static int test_btscroll(void)
     bt_drag();
     y = lv_obj_get_scroll_y(l);
     CHECK(y > 0);
+    // A change under the finger waits for the scroll to end, the rows stay
+    stub_bt_rows = 7;
+    run(600);
+    CHECK(bt_list(6) == l && lv_obj_get_scroll_y(l) == y);
+    stub_bt_rows = 6;
     run(9000);
     CHECK(lv_obj_get_scroll_y(l) == y);
     // The 4 s count from the release, not from the last touch

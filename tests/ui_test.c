@@ -182,12 +182,14 @@ static void cover(bool on)
     stub_cover_serial++;
 }
 
+// SP_DIM_MS of dim.c
+#define DIM_MS (5 * 60 * 1000)
 static int test(void)
 {
     int n;
 
-    // 1. Without a cover: the 15 s timeout goes to the pager, dimmed at 60 s
-    run(59500);
+    // 1. Without a cover: the 15 s timeout goes to the pager, dimmed at 5 min
+    run(DIM_MS - 500);
     CHECK(is_bright());
     CHECK(lv_screen_active() == pager);
     run(1500);
@@ -202,12 +204,12 @@ static int test(void)
     tap(SWITCH_X, SWITCH_Y);
     CHECK(stub_switches == 1);
     // 3. A swipe and a long hold on the dimmed display do nothing
-    run(61000);
+    run(DIM_MS + 1000);
     CHECK(is_dimmed());
     swipe_left();
     CHECK(lv_obj_get_index(lv_tileview_get_tile_active(tv)) == 0);
     CHECK(lv_screen_active() == pager);
-    run(61000);
+    run(DIM_MS + 1000);
     CHECK(is_dimmed());
     press(120, 120);
     run(500);
@@ -229,15 +231,15 @@ static int test(void)
     run(16000);
     CHECK(home_cover_visible());
     n = dims;
-    run(5 * 60 * 1000);
+    run(2 * DIM_MS);
     CHECK(dims == n);
     CHECK(is_bright());
     CHECK(home_cover_visible());
-    // 5. Playback ends: 60 s at full brightness first, then one dim and no flapping
+    // 5. Playback ends: 5 min at full brightness first, then one dim and no flapping
     cover(false);
     run(3300);
     CHECK(!home_cover_visible());
-    run(59300);
+    run(DIM_MS - 700);
     CHECK(is_bright());
     run(1500);
     CHECK(is_dimmed());
@@ -251,7 +253,7 @@ static int test(void)
     CHECK(is_bright());
     // 7. A Bluetooth scan holds the dim off but never wakes the display
     cover(false);
-    run(64000);
+    run(DIM_MS + 4000);
     CHECK(is_dimmed());
     n = dims;
     stub_bt_working = true;
@@ -260,11 +262,11 @@ static int test(void)
     tap(120, 120);
     run(100);
     CHECK(is_bright());
-    run(2 * 60 * 1000);
+    run(2 * DIM_MS);
     CHECK(dims == n);
     CHECK(is_bright());
     stub_bt_working = false;
-    run(61000);
+    run(DIM_MS + 1000);
     CHECK(is_dimmed());
     CHECK(dims == n + 1);
     return 0;

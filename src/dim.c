@@ -12,7 +12,7 @@
 #include "home.h"
 #include "ratelimit.h"
 
-#define SP_DIM_MS 60000
+#define SP_DIM_MS (5 * 60 * 1000)
 #define SP_DIM_LEVEL 20
 #define SP_DIM_FADE_MS 400
 #define SP_DIM_WAKE_MS 150
@@ -41,7 +41,7 @@ static bool dimmed;
 static bool pressing;
 static bool released;
 static uint32_t released_at;
-// Last time the display was woken or the cover was up, the 60 s count starts there too
+// Last time the display was woken or the cover was up, the 5 min count starts there too
 static uint32_t bright_at;
 static int32_t level = 100;
 

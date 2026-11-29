@@ -236,17 +236,14 @@ static void refresh(void)
     if (up)
         lv_label_set_text_fmt(ip_lbl, "IP  %s", ip);
 
-    // An accent ring while anyone streams to a device over AirPlay
-    bool on_air = false;
+    // An accent ring while there is a device to play on, with or without a sender
     bool bt_on = false;
     int32_t ring = 0;
     int32_t bt_ring = 0;
 
-    for (int i = 0; i < n; i++) {
-        on_air |= devs[i].clients > 0;
+    for (int i = 0; i < n; i++)
         bt_on |= devs[i].bt;
-    }
-    if (on_air)
+    if (n > 0)
         ring = IDLE_RING_W;
     if (lv_obj_get_style_border_width(dev_btn, 0) != ring)
         lv_obj_set_style_border_width(dev_btn, ring, 0);

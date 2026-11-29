@@ -92,9 +92,9 @@
 #define MARK_GAP 62
 #define MARK_COLOR 0xB8B8B0
 // A sender without cover art: the logo and its name instead of the cover and the controls
-#define BARE_MARK_Y (-28)
-#define BARE_NAME_Y 44
-#define BARE_NAME_W 180
+#define BARE_MARK_Y 0
+#define BARE_CONN_Y 62
+#define BARE_CONN_TEXT_W 150
 static lv_obj_t *pager_scr;
 static lv_obj_t *scr;
 static lv_obj_t *content;
@@ -109,7 +109,7 @@ static lv_obj_t *host_lbl;
 // The cover with the track and the controls, or the logo with the sender's name
 static lv_obj_t *play_box;
 static lv_obj_t *bare_box;
-static lv_obj_t *bare_name;
+static lv_obj_t *bare_conn;
 // Sender text last set, the label's own text ends in dots when cut
 static lv_obj_t *ctrl_row[3];
 static lv_obj_t *play_lbl;
@@ -419,14 +419,16 @@ static void now_fade(bool show)
 static void bare_sync(bool bare)
 {
     const struct meta_now *n = meta_now();
-    const char *name = meta_host_label(n);
+    char text[128];
 
     if (lv_obj_has_flag(bare_box, LV_OBJ_FLAG_HIDDEN) == bare) {
         lv_obj_set_flag(bare_box, LV_OBJ_FLAG_HIDDEN, !bare);
         lv_obj_set_flag(play_box, LV_OBJ_FLAG_HIDDEN, bare);
     }
-    if (bare && strcmp(lv_label_get_text(bare_name), name))
-        lv_label_set_text(bare_name, name);
+    if (!bare)
+        return;
+    snprintf(text, sizeof(text), "%s  %s", th_host_icon(meta_host_kind(n)), meta_host_label(n));
+    th_chip_set(bare_conn, text, TH_SUCCESS);
 }
 
 // Now playing overlay on LVGL's top layer, above whatever screen is loaded
@@ -552,10 +554,9 @@ static void now_create(void)
     lv_obj_add_flag(bare_box, LV_OBJ_FLAG_HIDDEN);
     th_name(bare_box, "no-cover");
     mark_create(bare_box, BARE_MARK_Y);
-    bare_name = th_label(bare_box, "", TH_FONT_TITLE, TH_TEXT, 0, BARE_NAME_Y);
-    lv_obj_set_width(bare_name, BARE_NAME_W);
-    lv_label_set_long_mode(bare_name, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(bare_name, LV_TEXT_ALIGN_CENTER, 0);
+    bare_conn = th_chip(bare_box, "", TH_SUCCESS, false, 0, BARE_CONN_Y);
+    lv_obj_set_style_max_width(lv_obj_get_child(bare_conn, -1), BARE_CONN_TEXT_W, 0);
+    lv_label_set_long_mode(lv_obj_get_child(bare_conn, -1), LV_LABEL_LONG_MODE_DOTS);
     // Cover in the middle, scaled to fit NOW_COVER_BOX with its aspect ratio
     cover_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     cover_dsc.header.cf = LV_COLOR_FORMAT_RGB565;

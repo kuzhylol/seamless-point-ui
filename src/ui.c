@@ -198,7 +198,7 @@ static uint32_t idle_time(void)
     return idle;
 }
 
-static bool loud_check(struct tile *t, int want);
+static bool loud_check(struct tile *t, int from, int want);
 static void volume_write(struct tile *t, int v);
 static void pager_show(int i);
 
@@ -228,14 +228,14 @@ static void volume_refresh(struct tile *t, bool anim)
         hero_set(t, v);
         return;
     }
-    // Raised on the device or by its sender without a confirmation: back to the limit
-    if (!loud_check(t, v)) {
-        v = SP_LOUD_PCT;
-        volume_write(t, v);
-    }
     // A ramp that was greyed out has no position to ease from
     if (lv_obj_has_state(t->vol, LV_STATE_DISABLED))
         anim = false;
+    // Raised on the device or by its sender without a confirmation: back to the limit
+    if (!loud_check(t, anim ? lv_arc_get_value(t->vol) : v, v)) {
+        v = SP_LOUD_PCT;
+        volume_write(t, v);
+    }
     lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
     // Changed on the device or by its sender: that is activity too
     if (lv_arc_get_value(t->vol) != v) {
@@ -467,11 +467,12 @@ static void loud_create(void)
             lv_color_hex(TH_DANGER), TH_ON_ACCENT, on_loud_raise, NULL);
 }
 
-// True when the device may go to want. Else the warning asks for it, and the caller keeps the
-// volume at SP_LOUD_PCT until it is confirmed. One device is asked for at a time.
-static bool loud_check(struct tile *t, int want)
+// True when the device may go from from to want: up to SP_LOUD_PCT, or already above it. Else the
+// warning asks for it, and the caller keeps the volume at SP_LOUD_PCT until it is confirmed. One
+// device is asked for at a time.
+static bool loud_check(struct tile *t, int from, int want)
 {
-    if (want <= SP_LOUD_PCT || loud_allowed(t->dev.id))
+    if (want <= SP_LOUD_PCT || from > SP_LOUD_PCT || loud_allowed(t->dev.id))
         return true;
     if (!loud_box)
         loud_create();
@@ -646,12 +647,13 @@ static struct tile *key_tile(const char *name, bool bt)
 
 static void volume_step(struct tile *t, int delta)
 {
-    int v = volume_get(&t->dev);
+    int from = volume_get(&t->dev);
+    int v;
 
-    if (v < 0)
+    if (from < 0)
         return;
-    v = LV_CLAMP(0, v + delta, 100);
-    if (!loud_check(t, v))
+    v = LV_CLAMP(0, from + delta, 100);
+    if (!loud_check(t, from, v))
         v = SP_LOUD_PCT;
     volume_write(t, v);
     th_arc_to(t->vol, v, true);
@@ -725,7 +727,7 @@ static void on_volume(lv_event_t *e)
     struct tile *t = lv_event_get_user_data(e);
     int v = lv_arc_get_value(t->vol);
 
-    if (!loud_check(t, v)) {
+    if (!loud_check(t, volume_get(&t->dev), v)) {
         v = SP_LOUD_PCT;
         lv_arc_set_value(t->vol, v);
     }

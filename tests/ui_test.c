@@ -680,10 +680,18 @@ static int test_loud(void)
     stub_vol = 100;
     run(1000);
     CHECK(!ui_loud_asking());
-    // 20 hours later it asks again
+    // 20 hours later a volume already above 80% stays, going down stays free too
     now += 20UL * 60UL * 60UL * 1000UL;
     run(1000);
+    CHECK(!ui_loud_asking() && stub_vol_set == 100);
+    ui_media_key(NULL, false, KEY_VOLUMEDOWN, 1);
+    CHECK(!ui_loud_asking() && stub_vol_set == 95);
+    // From 80% up it asks again
+    stub_vol = 80;
+    run(1000);
+    ui_media_key(NULL, false, KEY_VOLUMEUP, 1);
     CHECK(ui_loud_asking() && stub_vol_set == 80);
+    run(100);
     tap(LOUD_CANCEL_X, LOUD_BTN_Y);
     // Each device on its own: a speaker never confirmed asks for itself
     stub_vol = 80;
@@ -697,6 +705,14 @@ static int test_loud(void)
     CHECK(!ui_loud_asking());
     stub_bt_only = false;
     stub_ndevs = 2;
+    run(3000);
+    // A device that shows up already at 100% stays there
+    stub_vol = -1;
+    run(1000);
+    stub_vol = 100;
+    stub_vol_set = -1;
+    run(1000);
+    CHECK(!ui_loud_asking() && stub_vol_set == -1);
     stub_vol = -1;
     run(3000);
     return 0;

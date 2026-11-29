@@ -1167,7 +1167,7 @@ static int test_btback_hold(void)
     home_show();
     run(1500);
     CHECK(home_active());
-    press(120 + 38, 120 + 46);
+    press(120 + 38, 120 + 58);
     run(400);
     stub_gesture = true;
     run(200);

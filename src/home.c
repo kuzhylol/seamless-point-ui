@@ -61,9 +61,9 @@
 // The cover overlay fades in over this long, it closes at once
 #define NOW_FADE_MS 200
 
-// Idle content, moved up to leave room for the two round buttons
-#define IDLE_NAME_Y (-20)
-#define IDLE_IP_Y 2
+// Idle content, the logo, name, IP and the two round buttons centred on the display as one group
+#define IDLE_NAME_Y (-8)
+#define IDLE_IP_Y 14
 #define ETH_W 18
 #define ETH_BODY_H 14
 #define ETH_LINE 2
@@ -74,10 +74,10 @@
 #define ETH_NECK_H 4
 #define ETH_CABLE_W 4
 #define ETH_CABLE_H 5
-// Round buttons 16 px apart, centres 46 px below the middle, ends at r 95 plus the caption at r 114
+// Round buttons 16 px apart, centres 58 px below the middle, ends at r 96
 #define IDLE_BTN_D 60
 #define IDLE_BTN_DX 38
-#define IDLE_BTN_Y 46
+#define IDLE_BTN_Y 58
 #define IDLE_BTN_PAD 4
 #define IDLE_SHADOW_W 12
 #define IDLE_SHADOW_Y 4
@@ -85,7 +85,7 @@
 #define IDLE_RING_W 3
 
 // Logo mark: a full ring, an open ring with round ends and a solid dot, one flat grey
-#define MARK_Y (-72)
+#define MARK_Y (-60)
 #define MARK_OUTER 76
 #define MARK_MID 44
 #define MARK_RING_W 7

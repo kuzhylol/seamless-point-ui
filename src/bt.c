@@ -18,6 +18,7 @@ extern char **environ;
 #define BT_QUEUE 4
 
 static pid_t child = -1;
+static pid_t scan_child = -1;
 static struct {
     char cmd[16];
     char arg[24];
@@ -39,7 +40,7 @@ static FILE *open_file(const char *name)
 }
 
 // MAC \t NUMBER \t NAME, the number is the connected flag or the RSSI
-static int read_devices(const char *file, struct bt_dev *out, int max)
+static int read_devices(const char *file, bool paired, struct bt_dev *out, int max)
 {
     FILE *f = open_file(file);
     char line[160];
@@ -61,7 +62,8 @@ static int read_devices(const char *file, struct bt_dev *out, int max)
         memcpy(out[n].mac, line, 17);
         snprintf(out[n].name, sizeof(out[n].name), "%s", name);
         out[n].rssi = atoi(num);
-        out[n].connected = out[n].rssi == 1;
+        out[n].connected = paired && out[n].rssi == 1;
+        out[n].paired = paired;
         n++;
     }
     fclose(f);
@@ -70,12 +72,12 @@ static int read_devices(const char *file, struct bt_dev *out, int max)
 
 int bt_paired(struct bt_dev *out, int max)
 {
-    return read_devices("bt-paired", out, max);
+    return read_devices("bt-paired", true, out, max);
 }
 
 int bt_found(struct bt_dev *out, int max)
 {
-    return read_devices("bt-found", out, max);
+    return read_devices("bt-found", false, out, max);
 }
 
 enum bt_pair bt_pair_state(const char *mac, int *step)
@@ -101,21 +103,42 @@ enum bt_pair bt_pair_state(const char *mac, int *step)
     return r;
 }
 
-static void spawn(const char *cmd, const char *arg)
+static pid_t spawn(const char *cmd, const char *arg)
 {
     const char *ctl = env_or("BT_DEVICE_CTL", BT_CTL);
     char *argv[] = { (char *)ctl, (char *)cmd, arg[0] ? (char *)arg : NULL, NULL };
+    pid_t pid;
 
-    if (posix_spawnp(&child, ctl, NULL, NULL, argv, environ) != 0)
-        child = -1;
+    if (posix_spawnp(&pid, ctl, NULL, NULL, argv, environ) != 0)
+        return -1;
+    return pid;
+}
+
+bool bt_scanning(void)
+{
+    if (scan_child >= 0 && waitpid(scan_child, NULL, WNOHANG) != 0)
+        scan_child = -1;
+    return scan_child >= 0;
+}
+
+void bt_scan(const char *seconds)
+{
+    if (!bt_scanning())
+        scan_child = spawn("scan", seconds);
+}
+
+void bt_scan_stop(void)
+{
+    if (bt_scanning())
+        kill(scan_child, SIGTERM);
 }
 
 bool bt_busy(void)
 {
     if (child >= 0 && waitpid(child, NULL, WNOHANG) != 0)
         child = -1;
-    if (child < 0 && queued) {
-        spawn(queue[0].cmd, queue[0].arg);
+    if (child < 0 && queued && (strcmp(queue[0].cmd, "pair") || !bt_scanning())) {
+        child = spawn(queue[0].cmd, queue[0].arg);
         memmove(&queue[0], &queue[1], sizeof(queue[0]) * (size_t)(--queued));
     }
     return child >= 0 || queued;
@@ -137,11 +160,4 @@ void bt_run(const char *cmd, const char *arg)
     snprintf(queue[queued].arg, sizeof(queue[queued].arg), "%s", arg ? arg : "");
     queued++;
     bt_busy();
-}
-
-void bt_cancel(void)
-{
-    queued = 0;
-    if (child >= 0)
-        kill(child, SIGTERM);
 }

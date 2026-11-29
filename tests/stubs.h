@@ -18,6 +18,8 @@ extern bool stub_bt_v1;      // the Bluetooth device runs classic AirPlay
 extern bool stub_follow;     // airplay_set() changes what airplay_get() returns
 extern bool stub_bt_only;    // the only device is the Bluetooth one
 extern int stub_bt_rows;     // paired speakers bt_paired() returns, with the real bt_ui.c
+extern int stub_bt_found;    // unpaired speakers bt_found() returns
+extern bool stub_bt_scanning; // between bt_scan() and bt_scan_stop()
 extern bool stub_remote;     // the cover's source has DACP remote control
 extern bool stub_timed;      // meta_now() tells position and length
 extern double stub_pos;      // meta_position() result

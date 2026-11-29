@@ -16,9 +16,9 @@
 // Name and status line start right of the icon disc
 #define BT_ROW_TEXT_X 46
 #define BT_LIST_W 196
-// Paired and scan list: the space between the back button and Add, corners 98 px from the centre at most
-#define BT_PLIST_H 124
-#define BT_PLIST_Y (-5)
+// Paired speakers, then the ones found, from under the back button down to the round edge
+#define BT_LIST_H 156
+#define BT_LIST_Y 11
 #define BT_SPINNER 18
 // Back button is 52 px wide at the top centre, the spinner sits 8 px left of it
 #define BT_SPINNER_X (-(52 / 2 + 8 + BT_SPINNER / 2))
@@ -27,8 +27,6 @@
 #define BT_POLL_MS 250
 #define BT_FORGET_MS 1500
 #define BT_DONE_MS 1500
-// Bottom button row, inside the circle
-#define BT_BOTTOM_Y 82
 // Rows are 6 px apart, the margin must not reach the next one
 #define BT_ROW_PAD 3
 // A scrolled list returns to the top after this long untouched, in BT_RETURN_MS
@@ -37,7 +35,6 @@
 
 enum view {
     VIEW_LIST,
-    VIEW_SCAN,
     VIEW_PAIR,
     VIEW_DETAIL,
 };
@@ -87,12 +84,6 @@ static void color_sync(lv_obj_t *obj, lv_color_t c)
         lv_obj_set_style_text_color(obj, c, 0);
 }
 
-static void stop_scan(void)
-{
-    if (view == VIEW_SCAN)
-        bt_cancel();
-}
-
 static void on_back(lv_event_t *e)
 {
     (void)e;
@@ -100,7 +91,6 @@ static void on_back(lv_event_t *e)
         bt_ui_close();
         return;
     }
-    stop_scan();
     show_later(VIEW_LIST);
 }
 
@@ -143,7 +133,7 @@ static bool same_rows(const struct bt_dev *d, int n)
         return false;
     for (int i = 0; i < n; i++)
         if (strcmp(d[i].mac, rows[i].mac) || strcmp(d[i].name, rows[i].name) ||
-            d[i].connected != rows[i].connected)
+            d[i].connected != rows[i].connected || d[i].paired != rows[i].paired)
             return false;
     return true;
 }
@@ -155,13 +145,14 @@ static void on_row(lv_event_t *e)
     struct bt_dev *d = lv_event_get_user_data(e);
 
     dev = *d;
-    show_later(view == VIEW_SCAN ? VIEW_PAIR : VIEW_DETAIL);
+    show_later(d->paired ? VIEW_DETAIL : VIEW_PAIR);
 }
 
-// Paired list: connected speakers are highlighted, any number of them, the rest dimmed, name only.
-// Scan list: nothing is connected, every row plain, name with "Tap to pair" under it.
-static void row_create(lv_obj_t *cont, struct bt_dev *d, bool paired)
+// Paired: connected speakers are highlighted, any number of them, the rest dimmed, name only.
+// Found: every row plain, name with "Tap to pair" under it.
+static void row_create(lv_obj_t *cont, struct bt_dev *d)
 {
+    bool paired = d->paired;
     bool on = paired && d->connected;
     lv_color_t bg = on ? th_tint(TH_BT, 30) : lv_color_hex(TH_SURFACE);
     lv_obj_t *row = th_pill(cont, d->name, BT_ROW_W, BT_ROW_H, 0, 0, bg, on || !paired ? TH_TEXT : TH_TEXT_2,
@@ -256,20 +247,18 @@ static void on_list(lv_event_t *e)
         return_stop();
 }
 
-static lv_obj_t *list_create(int32_t y, int32_t h, bool top)
+static lv_obj_t *list_create(void)
 {
     lv_obj_t *cont = lv_obj_create(scr);
 
     lv_obj_remove_style_all(cont);
-    lv_obj_set_size(cont, BT_LIST_W, h);
-    lv_obj_align(cont, LV_ALIGN_CENTER, 0, y);
+    lv_obj_set_size(cont, BT_LIST_W, BT_LIST_H);
+    lv_obj_align(cont, LV_ALIGN_CENTER, 0, BT_LIST_Y);
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(cont, BT_ROW_GAP, 0);
-    // Padding lets the first and last row reach the middle, the paired list starts at the top edge
-    lv_obj_set_style_pad_ver(cont, top ? 0 : (h - BT_ROW_H) / 2, 0);
     lv_obj_set_scroll_dir(cont, LV_DIR_VER);
-    lv_obj_set_scroll_snap_y(cont, top ? LV_SCROLL_SNAP_START : LV_SCROLL_SNAP_CENTER);
+    lv_obj_set_scroll_snap_y(cont, LV_SCROLL_SNAP_START);
     lv_obj_set_scrollbar_mode(cont, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(cont, on_list, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(cont, on_list, LV_EVENT_RELEASED, NULL);
@@ -283,7 +272,7 @@ static bool list_busy(void)
     return pointer_down() || lv_obj_is_scrolling(list);
 }
 
-static void rows_fill(const struct bt_dev *d, int n, bool paired)
+static void rows_fill(const struct bt_dev *d, int n)
 {
     // The position stays while the user is scrolling, else the list starts at the top
     int32_t keep = return_armed ? lv_obj_get_scroll_y(list) : 0;
@@ -292,7 +281,7 @@ static void rows_fill(const struct bt_dev *d, int n, bool paired)
     nrows = n;
     for (int i = 0; i < n; i++) {
         rows[i] = d[i];
-        row_create(list, &rows[i], paired);
+        row_create(list, &rows[i]);
     }
     lv_obj_update_layout(list);
     lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
@@ -318,66 +307,36 @@ static void connected_first(struct bt_dev *d, int n)
         d[i] = tmp[i];
 }
 
+// Paired first, then the found ones not paired meanwhile. A scan runs again once one ends.
 static void list_refresh(void)
 {
-    struct bt_dev d[BT_DEV_MAX];
+    struct bt_dev d[BT_DEV_MAX], f[BT_DEV_MAX];
     int n = bt_paired(d, BT_DEV_MAX);
+    int nf = bt_found(f, BT_DEV_MAX);
+    bool scanning;
 
     connected_first(d, n);
-    if ((!same_rows(d, n) || !lv_obj_get_child_count(list)) && !list_busy())
-        rows_fill(d, n, true);
-    text_sync(status, n ? "" : "No paired speakers");
-}
+    for (int i = 0; i < nf && n < BT_DEV_MAX; i++) {
+        bool dup = false;
 
-static void on_add(lv_event_t *e)
-{
-    (void)e;
-    show_later(VIEW_SCAN);
-}
-
-static void list_create_view(void)
-{
-    // Back on top as in every view, Add at the bottom
-    back_create();
-    list = list_create(BT_PLIST_Y, BT_PLIST_H, true);
-    status = th_label(scr, "", TH_FONT_BODY, TH_TEXT_2, 0, BT_PLIST_Y);
-    th_name(th_pill(scr, LV_SYMBOL_PLUS "  Add", 112, 36, 0, BT_BOTTOM_Y, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT,
-                    on_add, NULL),
-            "add");
-    bt_run("list", NULL);
-    list_refresh();
-}
-
-/* ---- Scan ---- */
-
-static void on_scan_action(lv_event_t *e)
-{
-    (void)e;
-    if (bt_busy()) {
-        bt_cancel();
-        return;
+        for (int j = 0; j < n; j++)
+            dup |= !strcmp(d[j].mac, f[i].mac);
+        if (!dup)
+            d[n++] = f[i];
     }
-    show_later(VIEW_SCAN);
+    if ((!same_rows(d, n) || !lv_obj_get_child_count(list)) && !list_busy())
+        rows_fill(d, n);
+    if (!bt_busy())
+        bt_scan(BT_SCAN_SECONDS);
+    scanning = bt_scanning();
+    text_sync(status, n ? "" : scanning ? "Searching..." : "No speakers found");
+    if (lv_obj_has_flag(spinner, LV_OBJ_FLAG_HIDDEN) == scanning)
+        lv_obj_set_flag(spinner, LV_OBJ_FLAG_HIDDEN, !scanning);
 }
 
-static void scan_refresh(void)
+// Small spinner left of the back button, a full-screen one redraws the whole ring every frame
+static void spinner_create(void)
 {
-    struct bt_dev d[BT_DEV_MAX];
-    int n = bt_found(d, BT_DEV_MAX);
-    bool running = bt_busy();
-
-    if (!same_rows(d, n) && !list_busy())
-        rows_fill(d, n, false);
-    text_sync(action_lbl, running ? "Stop" : "Search again");
-    text_sync(status, running || n ? "" : "No speakers found");
-    if (lv_obj_has_flag(spinner, LV_OBJ_FLAG_HIDDEN) == running)
-        lv_obj_set_flag(spinner, LV_OBJ_FLAG_HIDDEN, !running);
-}
-
-static void scan_create_view(void)
-{
-    back_create();
-    // Small spinner left of the back button, a full-screen one redraws the whole ring every frame
     spinner = lv_spinner_create(scr);
     lv_obj_set_size(spinner, BT_SPINNER, BT_SPINNER);
     lv_obj_align(spinner, LV_ALIGN_CENTER, BT_SPINNER_X, BT_SPINNER_Y);
@@ -386,15 +345,19 @@ static void scan_create_view(void)
     lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(spinner, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
     lv_obj_set_style_arc_color(spinner, lv_color_hex(TH_BT), LV_PART_INDICATOR);
+    lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
     th_name(spinner, "spinner");
-    list = list_create(BT_PLIST_Y, BT_PLIST_H, true);
-    status = th_label(scr, "", TH_FONT_BODY, TH_TEXT_2, 0, BT_PLIST_Y);
-    action_btn = th_pill(scr, "Stop", 120, 36, 0, BT_BOTTOM_Y, lv_color_hex(TH_SURFACE_HI), TH_TEXT, on_scan_action,
-                         NULL);
-    action_lbl = lv_obj_get_child(action_btn, 0);
-    th_name(action_btn, "stop");
-    bt_run("scan", BT_SCAN_SECONDS);
-    scan_refresh();
+}
+
+static void list_create_view(void)
+{
+    back_create();
+    spinner_create();
+    list = list_create();
+    status = th_label(scr, "", TH_FONT_BODY, TH_TEXT_2, 0, BT_LIST_Y);
+    bt_run("list", NULL);
+    bt_scan(BT_SCAN_SECONDS);
+    list_refresh();
 }
 
 /* ---- Pairing ---- */
@@ -475,8 +438,7 @@ static void pair_create_view(void)
     status = th_label(scr, "", TH_FONT_BODY, TH_BT, 0, 14);
     action_btn = th_pill(scr, "Retry", 100, 36, 0, 62, lv_color_hex(TH_PRIMARY), TH_ON_ACCENT, on_retry, NULL);
     lv_obj_add_flag(action_btn, LV_OBJ_FLAG_HIDDEN);
-    // The scan is stopped first, pairing starts once it has exited
-    bt_cancel();
+    // Pairing starts once the scan has exited
     bt_run("pair", dev.mac);
     pair_refresh();
 }
@@ -604,13 +566,13 @@ static void detail_create_view(void)
 
 static void show(enum view v)
 {
+    // Only the list scans, the other views talk to one speaker
+    if (v != VIEW_LIST)
+        bt_scan_stop();
     view_reset(v);
     switch (v) {
     case VIEW_LIST:
         list_create_view();
-        break;
-    case VIEW_SCAN:
-        scan_create_view();
         break;
     case VIEW_PAIR:
         pair_create_view();
@@ -637,14 +599,12 @@ static void poll_cb(lv_timer_t *t)
     (void)t;
     // Queued commands keep running after the screens are closed
     bt_busy();
+    bt_scanning();
     if (!bt_ui_active())
         return;
     switch (view) {
     case VIEW_LIST:
         list_refresh();
-        break;
-    case VIEW_SCAN:
-        scan_refresh();
         break;
     case VIEW_PAIR:
         pair_refresh();
@@ -679,7 +639,7 @@ void bt_ui_open(void)
 
 void bt_ui_close(void)
 {
-    stop_scan();
+    bt_scan_stop();
     lv_screen_load_anim(back_scr ? back_scr : home_scr, LV_SCR_LOAD_ANIM_FADE_IN, 200, 0, false);
 }
 
@@ -691,8 +651,6 @@ bool bt_ui_active(void)
 bool bt_ui_working(void)
 {
     switch (view) {
-    case VIEW_SCAN:
-        return bt_busy();
     case VIEW_PAIR:
         // Until the result shows
         return !waiting;

@@ -1101,12 +1101,12 @@ static int test_btscroll(void)
     CHECK(lv_obj_get_scroll_y(l) == 0);
     return 0;
 }
-// The back button's centre, and the Add button and the first row of the list
+// The back button's centre and the first row of the list
 #define BACK_X 120
 #define BACK_Y (120 - 88)
-#define ADD_Y (120 + 82)
 #define ROW_Y 82
-// The '<' closes the list, and from the scan and details views it returns to the list
+// The '<' closes the list, and from the pairing and details views it returns to the list. The list
+// scans by itself, the other views stop it.
 static int test_btback_case(int rows, bool scrolled)
 {
     stub_bt_rows = rows;
@@ -1114,7 +1114,7 @@ static int test_btback_case(int rows, bool scrolled)
     run(500);
     bt_ui_open();
     run(600);
-    CHECK(bt_ui_active());
+    CHECK(bt_ui_active() && stub_bt_scanning);
     if (scrolled) {
         bt_drag();
         down = false;
@@ -1123,26 +1123,32 @@ static int test_btback_case(int rows, bool scrolled)
     }
     tap(BACK_X, BACK_Y);
     run(500);
-    CHECK(!bt_ui_active());
-    // Scan view
-    bt_ui_open();
-    run(600);
-    tap(120, ADD_Y);
-    run(500);
-    CHECK(bt_ui_active());
-    tap(BACK_X, BACK_Y);
-    run(500);
-    CHECK(bt_ui_active());
-    tap(BACK_X, BACK_Y);
-    run(500);
-    CHECK(!bt_ui_active());
+    CHECK(!bt_ui_active() && !stub_bt_scanning);
+    // A found speaker under the paired ones opens the pairing view
+    if (!rows) {
+        stub_bt_found = 1;
+        bt_ui_open();
+        run(600);
+        CHECK(bt_list(1));
+        tap(120, ROW_Y);
+        run(500);
+        CHECK(bt_ui_active() && !stub_bt_scanning);
+        tap(BACK_X, BACK_Y);
+        run(500);
+        CHECK(bt_ui_active() && stub_bt_scanning);
+        tap(BACK_X, BACK_Y);
+        run(500);
+        CHECK(!bt_ui_active());
+        stub_bt_found = 0;
+    }
     // Details view
     if (rows) {
         bt_ui_open();
         run(600);
+        CHECK(stub_bt_scanning);
         tap(120, ROW_Y);
         run(500);
-        CHECK(bt_ui_active());
+        CHECK(bt_ui_active() && !stub_bt_scanning);
         tap(BACK_X, BACK_Y);
         run(500);
         CHECK(bt_ui_active());

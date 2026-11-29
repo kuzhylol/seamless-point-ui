@@ -10,6 +10,7 @@ struct bt_dev {
     char name[64];
     int rssi;
     bool connected;
+    bool paired;
 };
 
 enum bt_pair {
@@ -31,10 +32,13 @@ enum bt_pair bt_pair_state(const char *mac, int *step);
 // Run bt-device-ctl CMD [ARG] in the background, queued while another command runs
 void bt_run(const char *cmd, const char *arg);
 
-// Stop the running command (a scan) and drop the queued ones
-void bt_cancel(void);
-
-// True while a command runs or waits, starts the queued command when idle
+// True while a command runs or waits, starts the queued command when idle. A pairing waits for
+// the scan to exit.
 bool bt_busy(void);
+
+// Discover for seconds beside the commands, nothing when one runs already
+void bt_scan(const char *seconds);
+void bt_scan_stop(void);
+bool bt_scanning(void);
 
 #endif /* SP_BT_H */

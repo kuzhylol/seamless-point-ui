@@ -30,6 +30,8 @@ bool stub_bt_v1;
 bool stub_follow;
 bool stub_bt_only;
 int stub_bt_rows;
+int stub_bt_found;
+bool stub_bt_scanning;
 int stub_vol = -1;
 bool stub_remote;
 int stub_remotes;
@@ -313,15 +315,20 @@ int bt_paired(struct bt_dev *out, int max)
         snprintf(out[i].mac, sizeof(out[i].mac), "00:00:00:00:00:0%c", (char)('0' + i % 10));
         snprintf(out[i].name, sizeof(out[i].name), "Speaker %d", i);
         out[i].connected = i == 0;
+        out[i].paired = true;
     }
     return n;
 }
-
 int bt_found(struct bt_dev *out, int max)
 {
-    (void)out;
-    (void)max;
-    return 0;
+    int n = max < stub_bt_found ? max : stub_bt_found;
+
+    for (int i = 0; i < n; i++) {
+        memset(&out[i], 0, sizeof(out[i]));
+        snprintf(out[i].mac, sizeof(out[i].mac), "00:00:00:00:01:0%c", (char)('0' + i % 10));
+        snprintf(out[i].name, sizeof(out[i].name), "New speaker %d", i);
+    }
+    return n;
 }
 
 enum bt_pair bt_pair_state(const char *mac, int *step)
@@ -337,13 +344,22 @@ void bt_run(const char *cmd, const char *arg)
     (void)arg;
 }
 
-void bt_cancel(void)
-{
-}
-
 bool bt_busy(void)
 {
     return false;
+}
+void bt_scan(const char *seconds)
+{
+    (void)seconds;
+    stub_bt_scanning = true;
+}
+void bt_scan_stop(void)
+{
+    stub_bt_scanning = false;
+}
+bool bt_scanning(void)
+{
+    return stub_bt_scanning;
 }
 #else
 void bt_ui_init(lv_obj_t *home)

@@ -200,6 +200,17 @@ static uint32_t idle_time(void)
 
 static bool loud_check(struct tile *t, int want);
 static void volume_write(struct tile *t, int v);
+static void pager_show(int i);
+
+static void device_show(struct tile *t)
+{
+    dim_wake();
+    device_activity();
+    if (bt_ui_active())
+        return;
+    home_cover_show(false);
+    pager_show((int)(t - tiles));
+}
 
 static void volume_refresh(struct tile *t, bool anim)
 {
@@ -228,7 +239,10 @@ static void volume_refresh(struct tile *t, bool anim)
     lv_obj_remove_state(t->vol, LV_STATE_DISABLED);
     // Changed on the device or by its sender: that is activity too
     if (lv_arc_get_value(t->vol) != v) {
-        device_activity();
+        if (anim)
+            device_show(t);
+        else
+            device_activity();
         th_arc_to(t->vol, v, anim);
     }
     hero_set(t, v);
@@ -649,7 +663,10 @@ void ui_media_key(const char *name, bool bt, int code, int value)
     struct tile *t = key_tile(name, bt);
     const char *cmd = NULL;
 
-    device_activity();
+    if (t)
+        device_show(t);
+    else
+        device_activity();
     switch (code) {
     case KEY_VOLUMEUP:
     case KEY_VOLUMEDOWN:

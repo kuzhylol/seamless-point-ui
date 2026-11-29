@@ -627,6 +627,16 @@ static int test_device_activity(void)
     CHECK(!home_cover_visible());
     run(4000);
     CHECK(home_cover_visible());
+    // A volume change on the device closes the cover and shows its page
+    stub_vol = 45;
+    run(1000);
+    CHECK(!home_cover_visible() && lv_screen_active() == pager);
+    run(IDLE_MS + 1000);
+    CHECK(home_cover_visible());
+    // So does a key of the device
+    ui_media_key(NULL, false, KEY_NEXTSONG, 1);
+    run(1000);
+    CHECK(!home_cover_visible() && lv_screen_active() == pager);
     home_cover_show(false);
     cover(false);
     stub_vol = -1;

@@ -1232,13 +1232,16 @@ static int test_bg(void)
     CHECK(!bg_style(lv_screen_active()));
     // Without the Ethernet cable or an address a red plug shows instead of the IP
     snprintf(stub_net_ip, sizeof(stub_net_ip), "%s", "192.168.1.7");
-    CHECK(!shown_text(lv_screen_active(), "IP") && shown_danger(lv_screen_active()));
+    CHECK(!shown_text(lv_screen_active(), "IP") && shown_text(lv_screen_active(), "Disconnected") &&
+          shown_danger(lv_screen_active()));
     stub_net_link = true;
     run(1500);
-    CHECK(shown_text(lv_screen_active(), "IP  192.168.1.7") && !shown_danger(lv_screen_active()));
+    CHECK(shown_text(lv_screen_active(), "IP  192.168.1.7") && !shown_text(lv_screen_active(), "Disconnected") &&
+          !shown_danger(lv_screen_active()));
     stub_net_ip[0] = '\0';
     run(1500);
-    CHECK(!shown_text(lv_screen_active(), "IP") && shown_danger(lv_screen_active()));
+    CHECK(!shown_text(lv_screen_active(), "IP") && shown_text(lv_screen_active(), "Disconnected") &&
+          shown_danger(lv_screen_active()));
     stub_net_link = false;
     shot(want);
     CHECK(want[0] != lv_color_to_u16(lv_color_hex(TH_BG)) || want[3] != lv_color_to_u16(lv_color_hex(TH_BG)));

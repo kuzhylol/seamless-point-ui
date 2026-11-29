@@ -64,16 +64,18 @@
 // Idle content, the logo, name, IP and the two round buttons centred on the display as one group
 #define IDLE_NAME_Y (-8)
 #define IDLE_IP_Y 14
-#define ETH_W 18
-#define ETH_BODY_H 14
+#define ETH_W 12
+#define ETH_BODY_H 9
 #define ETH_LINE 2
-#define ETH_PINS 4
-#define ETH_PIN_H 4
-#define ETH_PIN_GAP 4
-#define ETH_NECK_W 10
-#define ETH_NECK_H 4
-#define ETH_CABLE_W 4
-#define ETH_CABLE_H 5
+#define ETH_PINS 3
+#define ETH_PIN_W 1
+#define ETH_PIN_H 3
+#define ETH_PIN_GAP 2
+#define ETH_NECK_W 6
+#define ETH_NECK_H 2
+#define ETH_CABLE_W 2
+#define ETH_CABLE_H 4
+#define ETH_TEXT_GAP 6
 // Round buttons 16 px apart, centres 58 px below the middle, ends at r 96
 #define IDLE_BTN_D 60
 #define IDLE_BTN_DX 38
@@ -156,12 +158,19 @@ static lv_obj_t *eth_part(lv_obj_t *parent, int32_t w, int32_t h, lv_align_t ali
 }
 static lv_obj_t *eth_create(lv_obj_t *parent, int32_t y)
 {
-    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_t *box = lv_obj_create(row);
     lv_obj_t *body;
 
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, ETH_TEXT_GAP, 0);
+    lv_obj_align(row, LV_ALIGN_CENTER, 0, y);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, ETH_W, ETH_BODY_H + ETH_NECK_H + ETH_CABLE_H);
-    lv_obj_align(box, LV_ALIGN_CENTER, 0, y);
     lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     body = lv_obj_create(box);
     lv_obj_remove_style_all(body);
@@ -173,12 +182,13 @@ static lv_obj_t *eth_create(lv_obj_t *parent, int32_t y)
     lv_obj_set_style_border_opa(body, LV_OPA_COVER, 0);
     lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     for (int i = 0; i < ETH_PINS; i++)
-        eth_part(body, ETH_LINE, ETH_PIN_H, LV_ALIGN_TOP_MID, (2 * i - (ETH_PINS - 1)) * ETH_PIN_GAP / 2,
-                 2 * ETH_LINE);
+        eth_part(body, ETH_PIN_W, ETH_PIN_H, LV_ALIGN_TOP_MID, (2 * i - (ETH_PINS - 1)) * ETH_PIN_GAP / 2,
+                 ETH_LINE);
     eth_part(box, ETH_NECK_W, ETH_NECK_H, LV_ALIGN_TOP_MID, 0, ETH_BODY_H);
     eth_part(box, ETH_CABLE_W, ETH_CABLE_H, LV_ALIGN_TOP_MID, 0, ETH_BODY_H + ETH_NECK_H);
-    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
-    return box;
+    th_label(row, "Disconnected", font_body(), TH_DANGER, 0, 0);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+    return row;
 }
 static void raise_btn(lv_obj_t *b, uint32_t color)
 {

@@ -357,6 +357,18 @@ static bool shown_text(lv_obj_t *obj, const char *text)
             return true;
     return false;
 }
+static bool shown_danger(lv_obj_t *obj)
+{
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+        return false;
+    if (lv_obj_get_style_border_width(obj, 0) &&
+        lv_color_to_u32(lv_obj_get_style_border_color(obj, 0)) == lv_color_to_u32(lv_color_hex(TH_DANGER)))
+        return true;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++)
+        if (shown_danger(lv_obj_get_child(obj, (int32_t)i)))
+            return true;
+    return false;
+}
 static lv_obj_t *find_class(lv_obj_t *obj, const lv_obj_class_t *c)
 {
     if (lv_obj_check_type(obj, c))
@@ -1201,6 +1213,16 @@ static int test_bg(void)
     run(600);
     CHECK(home_active());
     CHECK(!bg_style(lv_screen_active()));
+    // Without the Ethernet cable or an address a red plug shows instead of the IP
+    snprintf(stub_net_ip, sizeof(stub_net_ip), "%s", "192.168.1.7");
+    CHECK(!shown_text(lv_screen_active(), "IP") && shown_danger(lv_screen_active()));
+    stub_net_link = true;
+    run(1500);
+    CHECK(shown_text(lv_screen_active(), "IP  192.168.1.7") && !shown_danger(lv_screen_active()));
+    stub_net_ip[0] = '\0';
+    run(1500);
+    CHECK(!shown_text(lv_screen_active(), "IP") && shown_danger(lv_screen_active()));
+    stub_net_link = false;
     shot(want);
     CHECK(want[0] != lv_color_to_u16(lv_color_hex(TH_BG)) || want[3] != lv_color_to_u16(lv_color_hex(TH_BG)));
     lv_screen_load(pager);

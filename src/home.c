@@ -64,6 +64,16 @@
 // Idle content, moved up to leave room for the two round buttons
 #define IDLE_NAME_Y (-20)
 #define IDLE_IP_Y 2
+#define ETH_W 18
+#define ETH_BODY_H 14
+#define ETH_LINE 2
+#define ETH_PINS 4
+#define ETH_PIN_H 4
+#define ETH_PIN_GAP 4
+#define ETH_NECK_W 10
+#define ETH_NECK_H 4
+#define ETH_CABLE_W 4
+#define ETH_CABLE_H 5
 // Round buttons 16 px apart, centres 46 px below the middle, ends at r 95 plus the caption at r 114
 #define IDLE_BTN_D 60
 #define IDLE_BTN_DX 38
@@ -104,6 +114,7 @@ static lv_obj_t *bare_name;
 static lv_obj_t *ctrl_row[3];
 static lv_obj_t *play_lbl;
 static lv_obj_t *ip_lbl;
+static lv_obj_t *eth_icon;
 static lv_obj_t *dev_btn;
 static lv_obj_t *bt_btn;
 static lv_obj_t *dev_cap;
@@ -129,6 +140,43 @@ static uint32_t gone_at;
 // Since when the source tells no position and length, 0 while it does
 static uint32_t untimed_at;
 
+static lv_obj_t *eth_part(lv_obj_t *parent, int32_t w, int32_t h, lv_align_t align, int32_t x, int32_t y)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_align(o, align, x, y);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(TH_DANGER), 0);
+    return o;
+}
+static lv_obj_t *eth_create(lv_obj_t *parent, int32_t y)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_t *body;
+
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, ETH_W, ETH_BODY_H + ETH_NECK_H + ETH_CABLE_H);
+    lv_obj_align(box, LV_ALIGN_CENTER, 0, y);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    body = lv_obj_create(box);
+    lv_obj_remove_style_all(body);
+    lv_obj_set_size(body, ETH_W, ETH_BODY_H);
+    lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_radius(body, ETH_LINE, 0);
+    lv_obj_set_style_border_width(body, ETH_LINE, 0);
+    lv_obj_set_style_border_color(body, lv_color_hex(TH_DANGER), 0);
+    lv_obj_set_style_border_opa(body, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    for (int i = 0; i < ETH_PINS; i++)
+        eth_part(body, ETH_LINE, ETH_PIN_H, LV_ALIGN_TOP_MID, (2 * i - (ETH_PINS - 1)) * ETH_PIN_GAP / 2,
+                 2 * ETH_LINE);
+    eth_part(box, ETH_NECK_W, ETH_NECK_H, LV_ALIGN_TOP_MID, 0, ETH_BODY_H);
+    eth_part(box, ETH_CABLE_W, ETH_CABLE_H, LV_ALIGN_TOP_MID, 0, ETH_BODY_H + ETH_NECK_H);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    return box;
+}
 static void mark_create(lv_obj_t *parent, int32_t y)
 {
     lv_obj_t *outer = lv_obj_create(parent);
@@ -162,11 +210,14 @@ static void refresh(void)
 {
     char ip[INET_ADDRSTRLEN];
     int n = ndevs;
+    bool up = net_link(HOME_IFNAME) && net_ipv4(HOME_IFNAME, ip, sizeof(ip));
 
-    if (net_ipv4(HOME_IFNAME, ip, sizeof(ip)))
+    if (lv_obj_has_flag(ip_lbl, LV_OBJ_FLAG_HIDDEN) == up) {
+        lv_obj_set_flag(ip_lbl, LV_OBJ_FLAG_HIDDEN, !up);
+        lv_obj_set_flag(eth_icon, LV_OBJ_FLAG_HIDDEN, up);
+    }
+    if (up)
         lv_label_set_text_fmt(ip_lbl, "IP  %s", ip);
-    else
-        lv_label_set_text(ip_lbl, "No network");
 
     // An accent ring while anyone streams to a device over AirPlay
     bool on_air = false;
@@ -577,6 +628,7 @@ void home_init(lv_obj_t *pager)
     mark_create(content, MARK_Y);
     th_label(content, "Seamless Point", TH_FONT_TITLE, TH_TEXT, 0, IDLE_NAME_Y);
     ip_lbl = th_label(content, "", font_body(), TH_TEXT_2, 0, IDLE_IP_Y);
+    eth_icon = eth_create(content, IDLE_IP_Y);
 
     // Both round buttons and their captions stay inside the circle, the touch margins must not overlap
     b = th_pill(content, LV_SYMBOL_AUDIO, IDLE_BTN_D, IDLE_BTN_D, -IDLE_BTN_DX, IDLE_BTN_Y, lv_color_hex(TH_PRIMARY),

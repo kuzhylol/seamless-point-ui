@@ -43,6 +43,8 @@ char stub_pin_asked_dev[32];
 char stub_pins[2][8];
 int stub_pin_news;
 int stub_vol_set = -1;
+bool stub_net_link;
+char stub_net_ip[16];
 char stub_vol_dev[32];
 int stub_clients;
 char stub_sender[64];
@@ -209,9 +211,13 @@ uint8_t *cover_decode(const uint8_t *data, size_t len, int box, int *w, int *h)
 bool net_ipv4(const char *ifname, char *out, size_t n)
 {
     (void)ifname;
-    (void)out;
-    (void)n;
-    return false;
+    snprintf(out, n, "%s", stub_net_ip);
+    return out[0] != '\0';
+}
+bool net_link(const char *ifname)
+{
+    (void)ifname;
+    return stub_net_link;
 }
 
 const lv_font_t *font_text(void)

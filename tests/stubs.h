@@ -32,6 +32,8 @@ extern char stub_pin_asked_dev[32]; // and the device it names
 extern char stub_pins[2][8];        // AirPlay codes of usb and bt1, "" for none
 extern int stub_pin_news;           // pin_new() calls
 extern int stub_vol_set;          // percent of the last volume_set(), -1 before
+extern bool stub_net_link;        // net_link() of every interface
+extern char stub_net_ip[16];      // net_ipv4(), empty for none
 extern char stub_vol_dev[32];     // device of the last volume_set()
 extern int stub_clients;     // clients of the USB device
 extern char stub_sender[64]; // meta_sender() result

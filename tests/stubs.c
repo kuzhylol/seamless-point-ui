@@ -45,7 +45,7 @@ char stub_pin_asked_dev[32];
 char stub_pins[2][8];
 int stub_pin_news;
 int stub_vol_set = -1;
-bool stub_net_link;
+bool stub_net_link = true;
 char stub_net_ip[16];
 char stub_vol_dev[32];
 int stub_clients;

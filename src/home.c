@@ -19,7 +19,6 @@
 #include "theme.h"
 #include "ui.h"
 
-#define HOME_IFNAME "eth0"
 #define HOME_POLL_MS 1000
 // Metadata pipes are drained this often so shairport-sync never waits on them
 #define HOME_META_MS 100
@@ -237,7 +236,7 @@ static void refresh(void)
 {
     char ip[INET_ADDRSTRLEN];
     int n = ndevs;
-    bool up = net_link(HOME_IFNAME) && net_ipv4(HOME_IFNAME, ip, sizeof(ip));
+    bool up = net_link(NET_IFNAME) && net_ipv4(NET_IFNAME, ip, sizeof(ip));
 
     if (lv_obj_has_flag(ip_lbl, LV_OBJ_FLAG_HIDDEN) == up) {
         lv_obj_set_flag(ip_lbl, LV_OBJ_FLAG_HIDDEN, !up);

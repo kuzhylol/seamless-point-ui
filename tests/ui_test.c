@@ -188,7 +188,7 @@ static int test(void)
 {
     int n;
 
-    // 1. Without a cover: the 15 s timeout goes to the pager, dimmed at 5 min
+    // 1. Without a cover: the 15 s timeout goes to the pager of the device with a sender, dimmed at 5 min
     run(DIM_MS - 500);
     CHECK(is_bright());
     CHECK(lv_screen_active() == pager);
@@ -585,7 +585,9 @@ static int hold_from_device(bool lvgl_hold)
 {
     int selects;
 
-    // As after a touch: no idle timeout pending
+    // A sender that has been there a while, then as after a touch: no idle timeout pending
+    stub_clients = 1;
+    run(2000);
     lv_display_trigger_activity(NULL);
     cover(true);
     lv_screen_load(pager);
@@ -613,6 +615,7 @@ static int hold_from_device(bool lvgl_hold)
     CHECK(home_cover_visible());
     home_cover_show(false);
     cover(false);
+    stub_clients = 0;
     run(500);
     return 0;
 }
@@ -623,6 +626,8 @@ static int test_hold_idle(void)
 // The timeout to the cover counts from the last touch or the last thing a device did
 static int test_device_activity(void)
 {
+    stub_clients = 1;
+    run(2000);
     lv_display_trigger_activity(NULL);
     stub_vol = 50;
     cover(true);
@@ -651,8 +656,23 @@ static int test_device_activity(void)
     ui_media_key(NULL, false, KEY_NEXTSONG, 1);
     run(1000);
     CHECK(!home_cover_visible() && lv_screen_active() == pager);
-    home_cover_show(false);
+    // Without Ethernet the timeout and a volume change stay on the idle screen
+    stub_net_link = false;
+    run(IDLE_MS + 1000);
+    CHECK(home_active() && !home_cover_visible());
+    stub_vol = 50;
+    run(1000);
+    CHECK(home_active());
+    stub_net_link = true;
+    // Nor without a sender
+    stub_clients = 0;
     cover(false);
+    run(2000);
+    stub_vol = 40;
+    run(1000);
+    CHECK(home_active());
+    run(IDLE_MS + 1000);
+    CHECK(home_active());
     stub_vol = -1;
     run(500);
     return 0;
@@ -1231,7 +1251,9 @@ static int test_bg(void)
     CHECK(home_active());
     CHECK(!bg_style(lv_screen_active()));
     // Without the Ethernet cable or an address a red plug shows instead of the IP
+    stub_net_link = false;
     snprintf(stub_net_ip, sizeof(stub_net_ip), "%s", "192.168.1.7");
+    run(1500);
     CHECK(!shown_text(lv_screen_active(), "IP") && shown_text(lv_screen_active(), "Disconnected") &&
           shown_danger(lv_screen_active()));
     stub_net_link = true;
@@ -1242,7 +1264,6 @@ static int test_bg(void)
     run(1500);
     CHECK(!shown_text(lv_screen_active(), "IP") && shown_text(lv_screen_active(), "Disconnected") &&
           shown_danger(lv_screen_active()));
-    stub_net_link = false;
     shot(want);
     CHECK(want[0] != lv_color_to_u16(lv_color_hex(TH_BG)) || want[3] != lv_color_to_u16(lv_color_hex(TH_BG)));
     lv_screen_load(pager);
@@ -1307,6 +1328,9 @@ int main(int argc, char **argv)
     lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(in, read_cb);
     pager = lv_screen_active();
+    // A sender on the USB device from the start, settled
+    if (!strcmp(argv[1], "overlay") || !strcmp(argv[1], "backlight"))
+        stub_clients = 1;
     ui_create(pager);
     tv = lv_obj_get_child(pager, 0);
     overlay = lv_obj_get_child(lv_layer_sys(), 0);

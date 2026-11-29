@@ -13,6 +13,7 @@
 #include "home.h"
 #include "keys.h"
 #include "meta.h"
+#include "net.h"
 #include "pin.h"
 #include "theme.h"
 #include "volume.h"
@@ -202,11 +203,16 @@ static bool loud_check(struct tile *t, int from, int want);
 static void volume_write(struct tile *t, int v);
 static void pager_show(int i);
 
+static bool device_ready(int i)
+{
+    return i >= 0 && i < ntiles && tiles[i].dev.clients > 0 && net_link(NET_IFNAME);
+}
+
 static void device_show(struct tile *t)
 {
     dim_wake();
     device_activity();
-    if (bt_ui_active())
+    if (bt_ui_active() || !device_ready((int)(t - tiles)))
         return;
     home_cover_show(false);
     pager_show((int)(t - tiles));
@@ -1125,7 +1131,7 @@ static void timeout_show(void)
 {
     int a = active_tile();
 
-    if (a < 0) {
+    if (!device_ready(a)) {
         home_show();
         return;
     }
@@ -1161,8 +1167,8 @@ static void poll_cb(lv_timer_t *timer)
         for (int j = 0; j < n; j++)
             if (!strcmp(tiles[i].dev.id, devs[j].id))
                 tiles[i].dev.clients = devs[j].clients;
-    // A new client brings its device to the front, except over the Bluetooth screens
-    if (focus_id[0] && bt_ui_active()) {
+    // A new client brings its device to the front, except over the Bluetooth screens or offline
+    if (focus_id[0] && (bt_ui_active() || !net_link(NET_IFNAME))) {
         focus_id[0] = '\0';
     } else if (focus_id[0] && home_cover_visible() && !strcmp(focus_id, meta_last_device())) {
         // The next track of the device whose cover is showing: it stays

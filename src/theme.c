@@ -384,6 +384,19 @@ const char *th_host_icon(enum meta_host kind)
     }
 }
 
+const char *th_battery_icon(int level)
+{
+    if (level >= 80)
+        return LV_SYMBOL_BATTERY_FULL;
+    if (level >= 55)
+        return LV_SYMBOL_BATTERY_3;
+    if (level >= 30)
+        return LV_SYMBOL_BATTERY_2;
+    if (level >= 10)
+        return LV_SYMBOL_BATTERY_1;
+    return LV_SYMBOL_BATTERY_EMPTY;
+}
+
 void th_name(lv_obj_t *obj, const char *name)
 {
 #if LV_USE_OBJ_NAME

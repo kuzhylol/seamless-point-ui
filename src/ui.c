@@ -1,10 +1,12 @@
 #include "ui.h"
 
+#include <ctype.h>
 #include <linux/input.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "airplay.h"
+#include "bt.h"
 #include "bt_ui.h"
 #include "dim.h"
 #include "font.h"
@@ -30,7 +32,8 @@
 #define SP_LOUD_BTN_DX 50
 #define SP_LOUD_BTN_Y 50
 // The transport icon and the AirPlay code chip side by side at the top
-#define SP_CHIP_DX 22
+#define SP_CHIP_GAP 8
+#define SP_BATTERY_MS 60000
 // The AirPlay code view closes by itself after this long
 #define SP_PIN_VIEW_MS 60000
 #define SP_PIN_BTN_W 88
@@ -106,6 +109,7 @@ struct tile {
     lv_obj_t *seg[2];
     lv_obj_t *chip;
     lv_obj_t *spin;
+    int battery;
     // The AirPlay code chip, and whether it shows a code is set (-1 not shown yet)
     lv_obj_t *pin;
     int pin_on;
@@ -133,6 +137,7 @@ static lv_timer_t *vol_timer;
 static uint32_t device_at;
 static bool device_seen;
 static unsigned meta_seen;
+static uint32_t battery_at;
 static uint32_t last_hold;
 static bool held;
 // AirPlay clients per device at the last poll, to see new connections
@@ -315,6 +320,25 @@ static void thumb_move(struct tile *t, int pos)
     lv_anim_start(&a);
 }
 
+static int tile_battery(const struct tile *t)
+{
+    struct bt_dev d[BT_DEV_MAX];
+    int n = bt_paired(d, BT_DEV_MAX);
+
+    for (int i = 0; i < n; i++) {
+        char id[sizeof(d[i].mac)];
+        int k = 0;
+
+        for (const char *c = d[i].mac; *c; c++)
+            if (*c != ':')
+                id[k++] = (char)tolower((unsigned char)*c);
+        id[k] = '\0';
+        if (!strcmp(id, t->dev.id))
+            return d[i].connected ? d[i].battery : -1;
+    }
+    return -1;
+}
+
 static void tile_refresh(struct tile *t)
 {
     const char *busy = airplay_busy();
@@ -363,6 +387,17 @@ static void tile_refresh(struct tile *t)
         }
     }
     hidden_sync(t->chip, mine);
+    if (t->dev.bt) {
+        int b = tile_battery(t);
+
+        if (b != t->battery) {
+            char chip[24];
+
+            t->battery = b;
+            snprintf(chip, sizeof(chip), b >= 0 ? "%s  %s" : "%s", LV_SYMBOL_BLUETOOTH, th_battery_icon(b));
+            th_chip_set(t->chip, chip, TH_BT);
+        }
+    }
     for (int i = 0; i < 2; i++) {
         bool on = !mine && (i == 1) == v1;
 
@@ -859,7 +894,7 @@ static lv_obj_t *segment_create(lv_obj_t *btn, int i)
 
 static void device_tile_create(lv_obj_t *tile, struct tile *t)
 {
-    lv_obj_t *hero, *name, *conn_lbl;
+    lv_obj_t *hero, *name, *conn_lbl, *top;
 
     t->obj = tile;
     t->conn_text[0] = '\0';
@@ -871,19 +906,28 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     t->vol = volume_create(tile, t);
     th_name(t->vol, "volume");
     // Where the sound goes
-    t->chip = th_chip(tile, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
-                      t->dev.bt ? TH_BT : TH_USB, false, -SP_CHIP_DX, SP_CHIP_Y);
+    top = lv_obj_create(tile);
+    lv_obj_remove_style_all(top);
+    lv_obj_set_size(top, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(top, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(top, SP_CHIP_GAP, 0);
+    lv_obj_align(top, LV_ALIGN_CENTER, 0, SP_CHIP_Y);
+    lv_obj_remove_flag(top, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(top, LV_OBJ_FLAG_EVENT_BUBBLE);
+    t->chip = th_chip(top, t->dev.bt ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB,
+                      t->dev.bt ? TH_BT : TH_USB, false, 0, 0);
     th_name(t->chip, "transport");
+    t->battery = -2;
+    t->spin = lv_spinner_create(top);
     // The AirPlay code beside it: grey while there is none, a tap shows the code view
-    t->pin = th_chip(tile, "PIN", TH_TEXT_3, false, SP_CHIP_DX, SP_CHIP_Y);
+    t->pin = th_chip(top, "PIN", TH_TEXT_3, false, 0, 0);
     lv_obj_add_flag(t->pin, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(t->pin, SP_CONN_PAD);
     lv_obj_add_event_cb(t->pin, on_pin_chip, LV_EVENT_CLICKED, t);
     th_name(t->pin, "airplay-code");
     t->pin_on = -1;
-    t->spin = lv_spinner_create(tile);
     lv_obj_set_size(t->spin, SP_SPIN, SP_SPIN);
-    lv_obj_align(t->spin, LV_ALIGN_CENTER, -SP_CHIP_DX, SP_CHIP_Y);
     lv_obj_remove_flag(t->spin, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(t->spin, 3, LV_PART_MAIN);
     lv_obj_set_style_arc_width(t->spin, 3, LV_PART_INDICATOR);
@@ -1213,6 +1257,11 @@ static void poll_cb(lv_timer_t *timer)
     } else {
         timed_out = false;
     }
+    for (int i = 0; i < ntiles; i++)
+        if (tiles[i].dev.bt && lv_tick_elaps(battery_at) >= SP_BATTERY_MS) {
+            battery_at = lv_tick_get();
+            bt_run("list", NULL);
+        }
     // Also picks up AirPlay switches from the CLI and volume changes from clients
     for (int i = 0; i < ntiles; i++) {
         tile_refresh(&tiles[i]);

@@ -39,7 +39,7 @@ static FILE *open_file(const char *name)
     return fopen(path, "r");
 }
 
-// MAC \t NUMBER \t NAME, the number is the connected flag or the RSSI
+// MAC \t NUMBER \t NAME [\t BATTERY], the number is the connected flag or the RSSI
 static int read_devices(const char *file, bool paired, struct bt_dev *out, int max)
 {
     FILE *f = open_file(file);
@@ -49,7 +49,7 @@ static int read_devices(const char *file, bool paired, struct bt_dev *out, int m
     if (!f)
         return 0;
     while (n < max && fgets(line, sizeof(line), f)) {
-        char *num, *name;
+        char *num, *name, *bat;
 
         line[strcspn(line, "\r\n")] = '\0';
         if (!(num = strchr(line, '\t')) || !(name = strchr(num + 1, '\t')))
@@ -58,7 +58,11 @@ static int read_devices(const char *file, bool paired, struct bt_dev *out, int m
         *name++ = '\0';
         if (strlen(line) != 17)
             continue;
+        bat = strchr(name, '\t');
+        if (bat)
+            *bat++ = '\0';
         memset(&out[n], 0, sizeof(out[n]));
+        out[n].battery = bat ? atoi(bat) : -1;
         memcpy(out[n].mac, line, 17);
         snprintf(out[n].name, sizeof(out[n].name), "%s", name);
         out[n].rssi = atoi(num);

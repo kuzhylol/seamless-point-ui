@@ -836,6 +836,23 @@ static int test_keys(void)
     run(1000);
     return 0;
 }
+// A connected speaker's battery in its transport chip, read again every minute
+static int test_battery(void)
+{
+    int lists = stub_bt_lists;
+
+    run(1000);
+    CHECK(!has_text(pager, LV_SYMBOL_BATTERY_3));
+    stub_bt_battery = 60;
+    run(1000);
+    CHECK(has_text(pager, LV_SYMBOL_BATTERY_3));
+    stub_bt_battery = -1;
+    run(1000);
+    CHECK(!has_text(pager, LV_SYMBOL_BATTERY_3) && !has_text(pager, LV_SYMBOL_BATTERY_EMPTY));
+    run(61000);
+    CHECK(stub_bt_lists > lists);
+    return 0;
+}
 static int test_tap(void)
 {
     int selects, toasts;
@@ -921,7 +938,8 @@ static int test_tap(void)
     CHECK(stub_selects == selects);
     CHECK(home_active());
     CHECK(!test_progress());
-    return test_hold_idle() || test_device_activity() || test_keys() || test_loud() || test_pin() || test_track_change() || test_chip_cover();
+    return test_hold_idle() || test_device_activity() || test_keys() || test_loud() || test_pin() || test_track_change() ||
+           test_chip_cover() || test_battery();
 }
 
 // A device change must persist this many polls (SP_DEBOUNCE 3 of SP_POLL_MS 500), plus slack
@@ -1165,7 +1183,7 @@ static int test_btback_case(int rows, bool scrolled)
     if (rows) {
         bt_ui_open();
         run(600);
-        CHECK(stub_bt_scanning);
+        CHECK(stub_bt_scanning && has_text(lv_screen_active(), "70%"));
         tap(120, ROW_Y);
         run(500);
         CHECK(bt_ui_active() && !stub_bt_scanning);

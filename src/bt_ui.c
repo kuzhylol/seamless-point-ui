@@ -15,6 +15,7 @@
 #define BT_ROW_ICON 30
 // Name and status line start right of the icon disc
 #define BT_ROW_TEXT_X 46
+#define BT_ROW_BATTERY_W 48
 #define BT_LIST_W 196
 // Paired speakers, then the ones found, from under the back button down to the round edge
 #define BT_LIST_H 156
@@ -133,7 +134,8 @@ static bool same_rows(const struct bt_dev *d, int n)
         return false;
     for (int i = 0; i < n; i++)
         if (strcmp(d[i].mac, rows[i].mac) || strcmp(d[i].name, rows[i].name) ||
-            d[i].connected != rows[i].connected || d[i].paired != rows[i].paired)
+            d[i].connected != rows[i].connected || d[i].paired != rows[i].paired ||
+            d[i].battery != rows[i].battery)
             return false;
     return true;
 }
@@ -177,7 +179,15 @@ static void row_create(lv_obj_t *cont, struct bt_dev *d)
 
     // Long names roll on every row
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_width(name, BT_ROW_W - BT_ROW_TEXT_X - 14);
+    lv_obj_set_width(name, BT_ROW_W - BT_ROW_TEXT_X - 14 - (on && d->battery >= 0 ? BT_ROW_BATTERY_W : 0));
+    if (on && d->battery >= 0) {
+        char text[24];
+
+        snprintf(text, sizeof(text), "%s %d%%", th_battery_icon(d->battery), d->battery);
+        l = th_label(row, text, TH_FONT_CAPTION, TH_TEXT, 0, 0);
+        lv_obj_align(l, LV_ALIGN_RIGHT_MID, -12, 0);
+        th_name(l, "battery");
+    }
     // The highlight says connected, a paired row needs no status line
     lv_obj_align(name, LV_ALIGN_LEFT_MID, BT_ROW_TEXT_X, paired ? 0 : -8);
     if (paired)

@@ -95,6 +95,7 @@ bool th_touching(void);
 void th_arc_to(lv_obj_t *arc, int32_t v, bool anim);
 // Icon of a kind of AirPlay sender
 const char *th_host_icon(enum meta_host kind);
+const char *th_battery_icon(int level);
 // Lookup name for tests and renders
 void th_name(lv_obj_t *obj, const char *name);
 #endif /* SP_THEME_H */

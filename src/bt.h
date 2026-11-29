@@ -11,6 +11,7 @@ struct bt_dev {
     int rssi;
     bool connected;
     bool paired;
+    int battery;
 };
 
 enum bt_pair {

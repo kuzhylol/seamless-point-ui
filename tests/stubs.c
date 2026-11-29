@@ -31,6 +31,8 @@ bool stub_follow;
 bool stub_bt_only;
 int stub_bt_rows;
 int stub_bt_found;
+int stub_bt_battery = -1;
+int stub_bt_lists;
 bool stub_bt_scanning;
 int stub_vol = -1;
 bool stub_remote;
@@ -316,6 +318,7 @@ int bt_paired(struct bt_dev *out, int max)
         snprintf(out[i].name, sizeof(out[i].name), "Speaker %d", i);
         out[i].connected = i == 0;
         out[i].paired = true;
+        out[i].battery = i == 0 ? 70 : -1;
     }
     return n;
 }
@@ -362,6 +365,23 @@ bool bt_scanning(void)
     return stub_bt_scanning;
 }
 #else
+int bt_paired(struct bt_dev *out, int max)
+{
+    if (max < 1)
+        return 0;
+    memset(&out[0], 0, sizeof(out[0]));
+    snprintf(out[0].mac, sizeof(out[0].mac), "%s", "BT1");
+    out[0].connected = true;
+    out[0].paired = true;
+    out[0].battery = stub_bt_battery;
+    return 1;
+}
+void bt_run(const char *cmd, const char *arg)
+{
+    (void)arg;
+    if (!strcmp(cmd, "list"))
+        stub_bt_lists++;
+}
 void bt_ui_init(lv_obj_t *home)
 {
     (void)home;

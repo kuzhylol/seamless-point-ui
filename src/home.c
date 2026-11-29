@@ -79,7 +79,9 @@
 #define IDLE_BTN_DX 38
 #define IDLE_BTN_Y 46
 #define IDLE_BTN_PAD 4
-#define IDLE_CAP_Y 85
+#define IDLE_SHADOW_W 12
+#define IDLE_SHADOW_Y 4
+#define IDLE_SHADOW_PRESSED_Y 1
 #define IDLE_RING_W 3
 
 // Logo mark: a full ring, an open ring with round ends and a solid dot, one flat grey
@@ -119,7 +121,6 @@ static lv_obj_t *ip_lbl;
 static lv_obj_t *eth_icon;
 static lv_obj_t *dev_btn;
 static lv_obj_t *bt_btn;
-static lv_obj_t *dev_cap;
 static lv_timer_t *timer;
 static struct airplay_dev devs[AIRPLAY_DEV_MAX];
 static int ndevs;
@@ -179,6 +180,20 @@ static lv_obj_t *eth_create(lv_obj_t *parent, int32_t y)
     lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
     return box;
 }
+static void raise_btn(lv_obj_t *b, uint32_t color)
+{
+    lv_color_t c = lv_color_hex(color);
+
+    lv_obj_set_style_bg_color(b, lv_color_lighten(c, LV_OPA_20), 0);
+    lv_obj_set_style_bg_grad_color(b, lv_color_darken(c, LV_OPA_40), 0);
+    lv_obj_set_style_bg_grad_dir(b, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_shadow_width(b, IDLE_SHADOW_W, 0);
+    lv_obj_set_style_shadow_offset_y(b, IDLE_SHADOW_Y, 0);
+    lv_obj_set_style_shadow_color(b, lv_color_black(), 0);
+    lv_obj_set_style_shadow_opa(b, LV_OPA_70, 0);
+    lv_obj_set_style_shadow_offset_y(b, IDLE_SHADOW_PRESSED_Y, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_grad_color(b, c, LV_STATE_PRESSED);
+}
 static void mark_create(lv_obj_t *parent, int32_t y)
 {
     lv_obj_t *outer = lv_obj_create(parent);
@@ -226,7 +241,6 @@ static void refresh(void)
     bool bt_on = false;
     int32_t ring = 0;
     int32_t bt_ring = 0;
-    char cap[16];
 
     for (int i = 0; i < n; i++) {
         on_air |= devs[i].clients > 0;
@@ -241,13 +255,6 @@ static void refresh(void)
         bt_ring = IDLE_RING_W;
     if (lv_obj_get_style_border_width(bt_btn, 0) != bt_ring)
         lv_obj_set_style_border_width(bt_btn, bt_ring, 0);
-    // The device count rides in the caption under the button
-    if (n < 1)
-        snprintf(cap, sizeof(cap), "Devices");
-    else
-        snprintf(cap, sizeof(cap), n == 1 ? "%d device" : "%d devices", n);
-    if (strcmp(lv_label_get_text(dev_cap), cap))
-        lv_label_set_text(dev_cap, cap);
 }
 // Detach first so LVGL never draws a freed buffer
 static void cover_drop(void)
@@ -642,7 +649,7 @@ void home_init(lv_obj_t *pager)
     lv_obj_set_style_border_color(b, lv_color_hex(TH_AP2), 0);
     lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "devices");
-    dev_cap = th_label(content, "Devices", font_small(), TH_TEXT_2, -IDLE_BTN_DX, IDLE_CAP_Y);
+    raise_btn(b, TH_PRIMARY);
     b = th_pill(content, LV_SYMBOL_BLUETOOTH, IDLE_BTN_D, IDLE_BTN_D, IDLE_BTN_DX, IDLE_BTN_Y,
                 lv_color_hex(TH_SURFACE_HI), TH_BT, on_bluetooth, NULL);
     bt_btn = b;
@@ -650,7 +657,7 @@ void home_init(lv_obj_t *pager)
     lv_obj_set_style_border_color(b, lv_color_hex(TH_BT), 0);
     lv_obj_set_ext_click_area(b, IDLE_BTN_PAD);
     th_name(b, "bluetooth");
-    th_label(content, "Bluetooth", font_small(), TH_TEXT_2, IDLE_BTN_DX, IDLE_CAP_Y);
+    raise_btn(b, TH_SURFACE_HI);
     // Long press anywhere also opens Bluetooth
     lv_obj_add_event_cb(scr, on_hold, LV_EVENT_LONG_PRESSED, NULL);
 

@@ -1209,6 +1209,12 @@ static int test_bg(void)
     CHECK(grad_idle());
     CHECK(!bg_style(pager));
     CHECK(!bg_style(now_view));
+    // The logo alone first, then the idle screen fades in
+    run(1000);
+    CHECK(!home_active() && lv_screen_active() != pager && !shown_text(lv_screen_active(), "Seamless Point"));
+    CHECK(!bg_style(lv_screen_active()));
+    run(1500);
+    CHECK(home_active());
     home_show();
     run(600);
     CHECK(home_active());

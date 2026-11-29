@@ -93,6 +93,8 @@
 #define MARK_COLOR 0xB8B8B0
 // A sender without cover art: the logo and its name instead of the cover and the controls
 #define BARE_MARK_Y 0
+#define SPLASH_MS 1500
+#define SPLASH_FADE_MS 400
 #define BARE_CONN_Y 62
 #define BARE_CONN_TEXT_W 150
 static lv_obj_t *pager_scr;
@@ -611,6 +613,7 @@ static void now_create(void)
 void home_init(lv_obj_t *pager)
 {
     lv_obj_t *b;
+    lv_obj_t *splash;
 
     pager_scr = pager;
     scr = lv_obj_create(NULL);
@@ -655,7 +658,12 @@ void home_init(lv_obj_t *pager)
     last_refresh = lv_tick_get();
     refresh();
     timer = lv_timer_create(poll_cb, HOME_META_MS, NULL);
-    lv_screen_load(scr);
+    splash = lv_obj_create(NULL);
+    th_screen_bg(splash);
+    lv_obj_remove_flag(splash, LV_OBJ_FLAG_SCROLLABLE);
+    mark_create(splash, 0);
+    lv_screen_load(splash);
+    lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, SPLASH_FADE_MS, SPLASH_MS, true);
 }
 
 // The idle screen itself, never under the cover

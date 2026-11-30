@@ -93,13 +93,6 @@ static void mixer_close(struct mixer *x)
     memset(x, 0, sizeof(*x));
 }
 
-static bool ends_with(const char *s, const char *tail)
-{
-    size_t n = strlen(s), t = strlen(tail);
-
-    return n >= t && !strcmp(s + n - t, tail);
-}
-
 // Why a Bluetooth volume can't be opened, logged once per device and reason
 static void ctl_why(const char *name, const char *why, int err)
 {
@@ -120,7 +113,8 @@ static void ctl_why(const char *name, const char *why, int err)
     fprintf(stderr, "seamless-point-ui: no volume for %s\n", msg);
 }
 
-// Volume and switch of the A2DP stream, else of any playback stream
+// Volume and switch of the A2DP stream. With hands-free there is an SCO volume as well, another
+// range on another stream.
 static int ctl_open(struct mixer *x, const char *name)
 {
     snd_ctl_elem_list_t *list = NULL;
@@ -151,7 +145,7 @@ static int ctl_open(struct mixer *x, const char *name)
     for (unsigned i = 0; i < n; i++) {
         const char *e = snd_ctl_elem_list_get_name(list, i);
 
-        if (!strcmp(e, "A2DP Playback Volume") || (pick < 0 && ends_with(e, " Playback Volume")))
+        if (!strcmp(e, "A2DP Playback Volume"))
             pick = (int)i;
     }
     if (pick < 0) {
@@ -206,13 +200,18 @@ static int ctl_get(struct mixer *x, long *v)
     snd_ctl_event_t *ev;
     static uint32_t events_logged, read_logged;
     snd_ctl_elem_value_t *val;
+    bool stale = false;
     int r;
-
     if (snd_ctl_event_malloc(&ev) < 0)
         return -1;
     while ((r = snd_ctl_read(x->ctl, ev)) > 0)
-        ;
+        if (snd_ctl_event_get_type(ev) == SND_CTL_EVENT_ELEM &&
+            (snd_ctl_event_elem_get_mask(ev) == SND_CTL_EVENT_MASK_REMOVE ||
+             (snd_ctl_event_elem_get_mask(ev) & SND_CTL_EVENT_MASK_ADD)))
+            stale = true;
     snd_ctl_event_free(ev);
+    if (stale)
+        return -1;
     if (r < 0 && r != -EAGAIN) {
         if (log_due(&events_logged, (uint32_t)now_ms(), VOLUME_LOG_MS))
             fprintf(stderr, "seamless-point-ui: volume events failed (%d)\n", r);

@@ -849,6 +849,11 @@ static int test_battery(void)
     stub_bt_battery = -1;
     run(1000);
     CHECK(!has_text(pager, LV_SYMBOL_BATTERY_3) && !has_text(pager, LV_SYMBOL_BATTERY_EMPTY));
+    // Speakers without a level of their own report 0: nothing either
+    stub_bt_battery = 0;
+    run(1000);
+    CHECK(!has_text(pager, LV_SYMBOL_BATTERY_EMPTY));
+    stub_bt_battery = -1;
     run(61000);
     CHECK(stub_bt_lists > lists);
     return 0;

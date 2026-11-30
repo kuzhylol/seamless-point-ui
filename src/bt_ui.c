@@ -179,8 +179,8 @@ static void row_create(lv_obj_t *cont, struct bt_dev *d)
 
     // Long names roll on every row
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_width(name, BT_ROW_W - BT_ROW_TEXT_X - 14 - (on && d->battery >= 0 ? BT_ROW_BATTERY_W : 0));
-    if (on && d->battery >= 0) {
+    lv_obj_set_width(name, BT_ROW_W - BT_ROW_TEXT_X - 14 - (on && d->battery > 0 ? BT_ROW_BATTERY_W : 0));
+    if (on && d->battery > 0) {
         char text[24];
 
         snprintf(text, sizeof(text), "%s %d%%", th_battery_icon(d->battery), d->battery);

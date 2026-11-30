@@ -394,7 +394,7 @@ static void tile_refresh(struct tile *t)
             char chip[24];
 
             t->battery = b;
-            snprintf(chip, sizeof(chip), b >= 0 ? "%s  %s" : "%s", LV_SYMBOL_BLUETOOTH, th_battery_icon(b));
+            snprintf(chip, sizeof(chip), b > 0 ? "%s  %s" : "%s", LV_SYMBOL_BLUETOOTH, th_battery_icon(b));
             th_chip_set(t->chip, chip, TH_BT);
         }
     }

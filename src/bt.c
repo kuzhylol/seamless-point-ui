@@ -12,7 +12,7 @@
 
 #define BT_CTL "bt-device-ctl"
 #define BT_DIR "/tmp"
-#define BT_KEEP_ON "/etc/seamless-point/bt-keep-on.env"
+#define BT_KEEP_AWAKE "/etc/seamless-point/bt-keep-awake.conf"
 
 extern char **environ;
 
@@ -119,9 +119,20 @@ static pid_t spawn(const char *cmd, const char *arg)
     return pid;
 }
 
-bool bt_keep_on(void)
+bool bt_keep_awake(const char *dev)
 {
-    return access(env_or("BT_KEEP_ON_ENV", BT_KEEP_ON), F_OK) == 0;
+    FILE *f = fopen(env_or("BT_KEEP_AWAKE_CONF", BT_KEEP_AWAKE), "r");
+    char line[32];
+    bool on = false;
+
+    if (!f)
+        return false;
+    while (!on && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        on = !strcmp(line, dev);
+    }
+    fclose(f);
+    return on;
 }
 
 bool bt_scanning(void)

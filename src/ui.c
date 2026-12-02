@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <linux/input.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +61,11 @@
 #define SP_CONN_TEXT_W 150
 // Touch margin around the 22 px chip
 #define SP_CONN_PAD 6
+#define SP_AWAKE_D 34
+#define SP_AWAKE_X 68
+#define SP_INF_A 12
+#define SP_INF_W 2
+#define SP_INF_PTS 49
 // AirPlay version: one button, two segments, any tap toggles
 #define SP_SEG_W 128
 #define SP_SEG_H 34
@@ -113,6 +119,9 @@ struct tile {
     lv_obj_t *chip;
     lv_obj_t *spin;
     int battery;
+    lv_obj_t *awake;
+    int awake_on;
+    int awake_want;
     // The AirPlay code chip, and whether it shows a code is set (-1 not shown yet)
     lv_obj_t *pin;
     int pin_on;
@@ -323,6 +332,49 @@ static void thumb_move(struct tile *t, int pos)
     lv_anim_start(&a);
 }
 
+static const lv_point_precise_t *inf_points(void)
+{
+    static lv_point_precise_t pts[SP_INF_PTS];
+    static bool made;
+
+    for (int i = 0; i < SP_INF_PTS && !made; i++) {
+        double t = 2.0 * M_PI * i / (SP_INF_PTS - 1), s = sin(t), d = 1.0 + s * s;
+
+        pts[i].x = (lv_value_precise_t)(SP_INF_A + SP_INF_W / 2.0 + SP_INF_A * cos(t) / d);
+        pts[i].y = (lv_value_precise_t)(SP_INF_A / 2.0 + SP_INF_W / 2.0 + SP_INF_A * s * cos(t) / d);
+    }
+    made = true;
+    return pts;
+}
+
+static void awake_sync(struct tile *t)
+{
+    int on = bt_keep_awake(t->dev.id);
+
+    if (t->awake_want == on)
+        t->awake_want = -1;
+    if (t->awake_want >= 0)
+        on = t->awake_want;
+    if (on == t->awake_on)
+        return;
+    t->awake_on = on;
+    lv_obj_set_state(t->awake, LV_STATE_CHECKED, on);
+    lv_obj_set_style_bg_color(t->awake, on ? th_tint(TH_SUCCESS, 30) : lv_color_hex(TH_SURFACE), 0);
+    lv_obj_set_style_line_color(lv_obj_get_child(t->awake, -1), lv_color_hex(on ? TH_SUCCESS : TH_TEXT_3), 0);
+}
+
+static void on_awake(lv_event_t *e)
+{
+    struct tile *t = lv_event_get_user_data(e);
+    bool on = !t->awake_on;
+
+    t->awake_want = on;
+    bt_run(on ? "awake" : "sleep", t->dev.id);
+    th_toast(LV_SYMBOL_BLUETOOTH, on ? "Stays awake" : "Sleeps as usual",
+             on ? TH_SUCCESS : TH_TEXT_2);
+    awake_sync(t);
+}
+
 static int tile_battery(const struct tile *t)
 {
     struct bt_dev d[BT_DEV_MAX];
@@ -390,6 +442,8 @@ static void tile_refresh(struct tile *t)
         }
     }
     hidden_sync(t->chip, mine);
+    if (t->awake)
+        awake_sync(t);
     if (t->dev.bt) {
         int b = tile_battery(t);
 
@@ -951,6 +1005,22 @@ static void device_tile_create(lv_obj_t *tile, struct tile *t)
     lv_obj_set_style_pad_column(hero, 2, 0);
     lv_obj_remove_flag(hero, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_align(hero, LV_ALIGN_CENTER, 0, SP_HERO_Y);
+    if (t->dev.bt) {
+        lv_obj_t *inf;
+
+        t->awake = th_pill(tile, "", SP_AWAKE_D, SP_AWAKE_D, SP_AWAKE_X, SP_HERO_Y, lv_color_hex(TH_SURFACE),
+                           TH_TEXT_3, on_awake, t);
+        inf = lv_line_create(t->awake);
+        lv_line_set_points(inf, inf_points(), SP_INF_PTS);
+        lv_obj_set_style_line_width(inf, SP_INF_W, 0);
+        lv_obj_set_style_line_rounded(inf, true, 0);
+        lv_obj_set_style_line_color(inf, lv_color_hex(TH_TEXT_3), 0);
+        lv_obj_center(inf);
+        lv_obj_set_ext_click_area(t->awake, SP_CONN_PAD);
+        th_name(t->awake, "keep-awake");
+        t->awake_on = -1;
+        t->awake_want = -1;
+    }
     t->vol_lbl = th_label(hero, "", TH_FONT_HERO, TH_TEXT, 0, 0);
     th_name(t->vol_lbl, "volume-value");
     t->pct = th_label(hero, "%", TH_FONT_LABEL, TH_TEXT_3, 0, 0);

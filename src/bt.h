@@ -42,6 +42,6 @@ void bt_scan(const char *seconds);
 void bt_scan_stop(void);
 bool bt_scanning(void);
 
-bool bt_keep_on(void);
+bool bt_keep_awake(const char *dev);
 
 #endif /* SP_BT_H */

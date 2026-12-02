@@ -33,8 +33,7 @@ int stub_bt_rows;
 int stub_bt_found;
 int stub_bt_battery = -1;
 int stub_bt_lists;
-bool stub_bt_keep_on;
-char stub_bt_cmd[48];
+bool stub_bt_awake;
 bool stub_bt_scanning;
 int stub_vol = -1;
 bool stub_remote;
@@ -345,17 +344,17 @@ enum bt_pair bt_pair_state(const char *mac, int *step)
 
 void bt_run(const char *cmd, const char *arg)
 {
-    snprintf(stub_bt_cmd, sizeof(stub_bt_cmd), "%s %s", cmd, arg ? arg : "");
-    if (!strcmp(cmd, "keep-on"))
-        stub_bt_keep_on = !strcmp(arg, "on");
-}
-bool bt_keep_on(void)
-{
-    return stub_bt_keep_on;
+    (void)cmd;
+    (void)arg;
 }
 
 bool bt_busy(void)
 {
+    return false;
+}
+bool bt_keep_awake(const char *dev)
+{
+    (void)dev;
     return false;
 }
 void bt_scan(const char *seconds)
@@ -385,9 +384,14 @@ int bt_paired(struct bt_dev *out, int max)
 }
 void bt_run(const char *cmd, const char *arg)
 {
-    (void)arg;
     if (!strcmp(cmd, "list"))
         stub_bt_lists++;
+    if (!strcmp(cmd, "awake") || !strcmp(cmd, "sleep"))
+        stub_bt_awake = !strcmp(cmd, "awake") && !strcmp(arg, "bt1");
+}
+bool bt_keep_awake(const char *dev)
+{
+    return stub_bt_awake && !strcmp(dev, "bt1");
 }
 void bt_ui_init(lv_obj_t *home)
 {

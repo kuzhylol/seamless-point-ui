@@ -12,6 +12,7 @@
 
 #define BT_CTL "bt-device-ctl"
 #define BT_DIR "/tmp"
+#define BT_KEEP_ON "/etc/seamless-point/bt-keep-on.env"
 
 extern char **environ;
 
@@ -116,6 +117,11 @@ static pid_t spawn(const char *cmd, const char *arg)
     if (posix_spawnp(&pid, ctl, NULL, NULL, argv, environ) != 0)
         return -1;
     return pid;
+}
+
+bool bt_keep_on(void)
+{
+    return access(env_or("BT_KEEP_ON_ENV", BT_KEEP_ON), F_OK) == 0;
 }
 
 bool bt_scanning(void)

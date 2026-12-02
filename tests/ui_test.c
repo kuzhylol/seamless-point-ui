@@ -1069,7 +1069,7 @@ static lv_obj_t *bt_list(int rows)
     lv_obj_t *scr = lv_screen_active();
 
     for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++)
-        if ((int)lv_obj_get_child_count(lv_obj_get_child(scr, i)) == rows)
+        if ((int)lv_obj_get_child_count(lv_obj_get_child(scr, i)) == rows + 1)
             return lv_obj_get_child(scr, i);
     return NULL;
 }
@@ -1202,6 +1202,27 @@ static int test_btback_case(int rows, bool scrolled)
     return 0;
 }
 
+// The row under the speakers keeps them on, off by default
+#define KEEP_Y (ROW_Y + BT_ROW_STEP)
+#define BT_ROW_STEP 50
+static int test_btkeep(void)
+{
+    stub_bt_rows = 1;
+    bt_ui_open();
+    run(600);
+    CHECK(bt_ui_active() && !stub_bt_keep_on);
+    tap(120, KEEP_Y);
+    run(300);
+    CHECK(!strcmp(stub_bt_cmd, "keep-on on") && stub_bt_keep_on);
+    CHECK(lv_obj_get_scroll_y(bt_list(1)) == 0);
+    tap(120, KEEP_Y);
+    run(300);
+    CHECK(!strcmp(stub_bt_cmd, "keep-on off") && !stub_bt_keep_on);
+    tap(BACK_X, BACK_Y);
+    run(500);
+    CHECK(!bt_ui_active());
+    return 0;
+}
 // Held on the idle screen's Bluetooth button: the controller's long press key opens the screens,
 // the release clicks the button and opens them again
 static int test_btback_hold(void)
@@ -1234,6 +1255,7 @@ static int test_btback(void)
             CHECK(!test_btback_case(counts[i], true));
     }
     CHECK(!test_btback_hold());
+    CHECK(!test_btkeep());
     return 0;
 }
 #endif

@@ -24,6 +24,9 @@
 // Back button is 52 px wide at the top centre, the spinner sits 8 px left of it
 #define BT_SPINNER_X (-(52 / 2 + 8 + BT_SPINNER / 2))
 #define BT_SPINNER_Y (-88)
+#define BT_KEEP_TEXT_X 16
+#define BT_KEEP_SW_W 40
+#define BT_KEEP_SW_H 22
 #define BT_SCAN_SECONDS "30"
 #define BT_POLL_MS 250
 #define BT_FORGET_MS 1500
@@ -59,7 +62,8 @@ static lv_obj_t *spinner;
 static lv_obj_t *action_btn;
 static lv_obj_t *action_lbl;
 static lv_obj_t *forget_btn;
-
+static lv_obj_t *keep_btn;
+static int keep_want = -1;
 // Rows shown in the list or scan view
 static struct bt_dev rows[BT_DEV_MAX];
 static int nrows;
@@ -71,6 +75,7 @@ static bool connecting;
 
 static void show(enum view v);
 static void show_later(enum view v);
+static void keep_sync(void);
 
 // Setting a label to the same text still redraws it, skip that on every poll
 static void text_sync(lv_obj_t *l, const char *text)
@@ -122,7 +127,7 @@ static void view_reset(enum view v)
 {
     return_stop();
     lv_obj_clean(scr);
-    list = title = status = ring = spinner = action_btn = action_lbl = forget_btn = NULL;
+    list = title = status = ring = spinner = action_btn = action_lbl = forget_btn = keep_btn = NULL;
     nrows = 0;
     waiting = false;
     view = v;
@@ -282,17 +287,41 @@ static bool list_busy(void)
     return pointer_down() || lv_obj_is_scrolling(list);
 }
 
+static void on_keep(lv_event_t *e);
+
+static void keep_row_create(lv_obj_t *cont)
+{
+    lv_obj_t *row = th_pill(cont, "Keep awake", BT_ROW_W, BT_ROW_H, 0, 0, lv_color_hex(TH_SURFACE), TH_TEXT,
+                            on_keep, NULL);
+
+    th_name(row, "keep-on");
+    lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_set_ext_click_area(row, BT_ROW_PAD);
+    lv_obj_align(lv_obj_get_child(row, 0), LV_ALIGN_LEFT_MID, BT_KEEP_TEXT_X, 0);
+    keep_btn = lv_switch_create(row);
+    lv_obj_set_size(keep_btn, BT_KEEP_SW_W, BT_KEEP_SW_H);
+    lv_obj_align(keep_btn, LV_ALIGN_RIGHT_MID, -BT_KEEP_TEXT_X, 0);
+    lv_obj_remove_flag(keep_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(keep_btn, lv_color_hex(TH_SURFACE_HI), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(keep_btn, lv_color_hex(TH_SUCCESS), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(keep_btn, lv_color_hex(TH_TEXT), LV_PART_KNOB);
+    keep_sync();
+}
+
 static void rows_fill(const struct bt_dev *d, int n)
 {
     // The position stays while the user is scrolling, else the list starts at the top
     int32_t keep = return_armed ? lv_obj_get_scroll_y(list) : 0;
 
+    keep_btn = NULL;
     lv_obj_clean(list);
     nrows = n;
     for (int i = 0; i < n; i++) {
         rows[i] = d[i];
         row_create(list, &rows[i]);
     }
+    keep_row_create(list);
     lv_obj_update_layout(list);
     lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
     if (keep <= 0)
@@ -339,6 +368,7 @@ static void list_refresh(void)
     if (!bt_busy())
         bt_scan(BT_SCAN_SECONDS);
     scanning = bt_scanning();
+    keep_sync();
     text_sync(status, n ? "" : scanning ? "Searching..." : "No speakers found");
     if (lv_obj_has_flag(spinner, LV_OBJ_FLAG_HIDDEN) == scanning)
         lv_obj_set_flag(spinner, LV_OBJ_FLAG_HIDDEN, !scanning);
@@ -357,6 +387,30 @@ static void spinner_create(void)
     lv_obj_set_style_arc_color(spinner, lv_color_hex(TH_BT), LV_PART_INDICATOR);
     lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
     th_name(spinner, "spinner");
+}
+
+static void keep_sync(void)
+{
+    bool on = bt_keep_on();
+
+    if (keep_want >= 0 && on == (keep_want == 1))
+        keep_want = -1;
+    if (keep_want >= 0)
+        on = keep_want == 1;
+    if (keep_btn && lv_obj_has_state(keep_btn, LV_STATE_CHECKED) != on)
+        lv_obj_set_state(keep_btn, LV_STATE_CHECKED, on);
+}
+
+static void on_keep(lv_event_t *e)
+{
+    bool on = keep_want >= 0 ? keep_want == 1 : bt_keep_on();
+
+    (void)e;
+    keep_want = on ? 0 : 1;
+    bt_run("keep-on", on ? "off" : "on");
+    th_toast(on ? LV_SYMBOL_OK : LV_SYMBOL_BLUETOOTH, on ? "Speakers sleep as usual" : "Speakers stay on",
+             on ? TH_TEXT_2 : TH_SUCCESS);
+    keep_sync();
 }
 
 static void list_create_view(void)

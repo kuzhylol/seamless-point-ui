@@ -21,6 +21,8 @@ extern int stub_bt_rows;     // paired speakers bt_paired() returns, with the re
 extern int stub_bt_found;    // unpaired speakers bt_found() returns
 extern int stub_bt_battery;  // battery of the connected speaker bt1, -1 unknown
 extern int stub_bt_lists;    // bt-device-ctl list runs
+extern bool stub_bt_keep_on; // bt_keep_on(), set by bt_run("keep-on", ...)
+extern char stub_bt_cmd[48]; // last bt_run() with the real bt_ui.c, "CMD ARG"
 extern bool stub_bt_scanning; // between bt_scan() and bt_scan_stop()
 extern bool stub_remote;     // the cover's source has DACP remote control
 extern bool stub_timed;      // meta_now() tells position and length

@@ -26,6 +26,9 @@
 // which then lasts this long for that device
 #define SP_LOUD_PCT 80
 #define SP_LOUD_OK_MS (20UL * 60UL * 60UL * 1000UL)
+#ifndef SP_LOUD_ON
+#define SP_LOUD_ON 0
+#endif
 // The warning's two buttons, inside the 240 px circle
 #define SP_LOUD_BTN_W 84
 #define SP_LOUD_BTN_H 36
@@ -513,7 +516,7 @@ static void loud_create(void)
 // device is asked for at a time.
 static bool loud_check(struct tile *t, int from, int want)
 {
-    if (want <= SP_LOUD_PCT || from > SP_LOUD_PCT || loud_allowed(t->dev.id))
+    if (!SP_LOUD_ON || want <= SP_LOUD_PCT || from > SP_LOUD_PCT || loud_allowed(t->dev.id))
         return true;
     if (!loud_box)
         loud_create();

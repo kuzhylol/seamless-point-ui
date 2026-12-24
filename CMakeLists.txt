@@ -111,6 +111,11 @@ if(SP_UI_TESTS)
     target_include_directories(sp-meta-test PRIVATE src)
     target_compile_options(sp-meta-test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME meta COMMAND sp-meta-test)
+    # bt.c without LVGL: file parsing, pairing state, keep-awake state and command cleanup
+    add_executable(sp-bt-unit-test tests/bt_unit_test.c src/bt.c)
+    target_include_directories(sp-bt-unit-test PRIVATE src)
+    target_compile_options(sp-bt-unit-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME bt-unit COMMAND sp-bt-unit-test)
 endif()
 
 install(TARGETS seamless-point-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

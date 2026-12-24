@@ -31,18 +31,21 @@ static void test_device_files(const char *dir)
     struct bt_dev dev[4];
     int n;
     write_file(dir, "bt-paired",
-               "F8:5C:7D:E6:C3:AA\t1\tJBL Flip Essential 2\t83\n"
-               "bad\t1\tignored\t10\n"
-               "11:22:33:44:55:66\t0\tOther speaker\t-1\n"
+               "F8:5C:7D:E6:C3:AA\t1\tJBL Flip Essential 2\t83\t0\n"
+               "bad\t1\tignored\t10\t1\n"
+               "11:22:33:44:55:66\t0\tOther speaker\t-1\t0\n"
+               "22:33:44:55:66:77\t1\tReady speaker\t50\t1\n"
+               "33:44:55:66:77:88\t1\tLegacy speaker\t40\n"
                "missing fields\n");
     memset(dev, 0xa5, sizeof(dev));
     n = bt_paired(dev, 4);
-    CHECK(n == 2);
+    CHECK(n == 4);
     CHECK(!strcmp(dev[0].mac, "F8:5C:7D:E6:C3:AA"));
     CHECK(!strcmp(dev[0].name, "JBL Flip Essential 2"));
-    CHECK(dev[0].connected && dev[0].paired && dev[0].battery == 83);
-    CHECK(!dev[1].connected && dev[1].paired && dev[1].battery == -1);
-
+    CHECK(dev[0].connected && !dev[0].ready && dev[0].paired && dev[0].battery == 83);
+    CHECK(!dev[1].connected && !dev[1].ready && dev[1].paired && dev[1].battery == -1);
+    CHECK(dev[2].connected && dev[2].ready && dev[2].paired && dev[2].battery == 50);
+    CHECK(dev[3].connected && dev[3].ready && dev[3].paired && dev[3].battery == 40);
     write_file(dir, "bt-found",
                "AA:BB:CC:DD:EE:FF\t-42\tNearby speaker\n"
                "00:11:22:33:44:55\t-80\tQuiet speaker\n");
@@ -50,7 +53,7 @@ static void test_device_files(const char *dir)
     n = bt_found(dev, 1);
     CHECK(n == 1);
     CHECK(!strcmp(dev[0].name, "Nearby speaker"));
-    CHECK(dev[0].rssi == -42 && !dev[0].paired && !dev[0].connected);
+    CHECK(dev[0].rssi == -42 && !dev[0].paired && !dev[0].connected && !dev[0].ready);
 }
 
 static void test_pair_state(const char *dir)

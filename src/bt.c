@@ -40,7 +40,7 @@ static FILE *open_file(const char *name)
     return fopen(path, "r");
 }
 
-// MAC \t NUMBER \t NAME [\t BATTERY], the number is the connected flag or the RSSI
+// MAC \t NUMBER \t NAME [\t BATTERY [\t READY]], the number is the connected flag or the RSSI
 static int read_devices(const char *file, bool paired, struct bt_dev *out, int max)
 {
     FILE *f = open_file(file);
@@ -50,7 +50,7 @@ static int read_devices(const char *file, bool paired, struct bt_dev *out, int m
     if (!f)
         return 0;
     while (n < max && fgets(line, sizeof(line), f)) {
-        char *num, *name, *bat;
+        char *num, *name, *bat, *ready;
 
         line[strcspn(line, "\r\n")] = '\0';
         if (!(num = strchr(line, '\t')) || !(name = strchr(num + 1, '\t')))
@@ -62,12 +62,17 @@ static int read_devices(const char *file, bool paired, struct bt_dev *out, int m
         bat = strchr(name, '\t');
         if (bat)
             *bat++ = '\0';
+        ready = bat ? strchr(bat, '\t') : NULL;
+        if (ready)
+            *ready++ = '\0';
         memset(&out[n], 0, sizeof(out[n]));
         out[n].battery = bat ? atoi(bat) : -1;
         memcpy(out[n].mac, line, 17);
         snprintf(out[n].name, sizeof(out[n].name), "%s", name);
         out[n].rssi = atoi(num);
         out[n].connected = paired && out[n].rssi == 1;
+        // Old helper records have no explicit readiness field and retain their old behavior.
+        out[n].ready = paired && (ready ? atoi(ready) == 1 : out[n].connected);
         out[n].paired = paired;
         n++;
     }

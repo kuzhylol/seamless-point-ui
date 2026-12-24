@@ -1252,6 +1252,33 @@ static int test_btback_hold(void)
     return 0;
 }
 
+static int test_btreadiness(void)
+{
+    stub_bt_rows = 1;
+    stub_bt_ready = false;
+    lv_screen_load(pager);
+    run(500);
+    bt_ui_open();
+    run(600);
+    CHECK(bt_ui_active() && !has_text(lv_screen_active(), "70%"));
+    tap(120, ROW_Y);
+    run(500);
+    CHECK(has_text(lv_screen_active(), "Paired"));
+    CHECK(!has_text(lv_screen_active(), "Connected"));
+    stub_bt_ready = true;
+    run(600);
+    CHECK(has_text(lv_screen_active(), "Connected"));
+    stub_bt_ready = false;
+    run(600);
+    CHECK(has_text(lv_screen_active(), "Paired"));
+    CHECK(!has_text(lv_screen_active(), "Connected"));
+    tap(BACK_X, BACK_Y);
+    run(500);
+    tap(BACK_X, BACK_Y);
+    run(500);
+    stub_bt_ready = true;
+    return 0;
+}
 static int test_btback(void)
 {
     static const int counts[] = { 0, 3, 6 };
@@ -1262,6 +1289,7 @@ static int test_btback(void)
             CHECK(!test_btback_case(counts[i], true));
     }
     CHECK(!test_btback_hold());
+    CHECK(!test_btreadiness());
     return 0;
 }
 #endif

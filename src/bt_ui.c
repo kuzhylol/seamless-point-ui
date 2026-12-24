@@ -134,7 +134,8 @@ static bool same_rows(const struct bt_dev *d, int n)
         return false;
     for (int i = 0; i < n; i++)
         if (strcmp(d[i].mac, rows[i].mac) || strcmp(d[i].name, rows[i].name) ||
-            d[i].connected != rows[i].connected || d[i].paired != rows[i].paired ||
+            d[i].connected != rows[i].connected || d[i].ready != rows[i].ready ||
+            d[i].paired != rows[i].paired ||
             d[i].battery != rows[i].battery)
             return false;
     return true;
@@ -155,7 +156,7 @@ static void on_row(lv_event_t *e)
 static void row_create(lv_obj_t *cont, struct bt_dev *d)
 {
     bool paired = d->paired;
-    bool on = paired && d->connected;
+    bool on = paired && d->ready;
     lv_color_t bg = on ? th_tint(TH_BT, 30) : lv_color_hex(TH_SURFACE);
     lv_obj_t *row = th_pill(cont, d->name, BT_ROW_W, BT_ROW_H, 0, 0, bg, on || !paired ? TH_TEXT : TH_TEXT_2,
                             on_row, d);
@@ -303,15 +304,15 @@ static void rows_fill(const struct bt_dev *d, int n)
         lv_obj_scroll_to_y(list, keep, LV_ANIM_OFF);
 }
 
-// Connected speakers first, each group in bt-device-ctl's order (stable)
-static void connected_first(struct bt_dev *d, int n)
+// Ready speakers first, each group in bt-device-ctl's order (stable)
+static void ready_first(struct bt_dev *d, int n)
 {
     struct bt_dev tmp[BT_DEV_MAX];
     int k = 0;
 
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < n; i++)
-            if (d[i].connected == (pass == 0))
+            if (d[i].ready == (pass == 0))
                 tmp[k++] = d[i];
     for (int i = 0; i < k; i++)
         d[i] = tmp[i];
@@ -325,7 +326,7 @@ static void list_refresh(void)
     int nf = bt_found(f, BT_DEV_MAX);
     bool scanning;
 
-    connected_first(d, n);
+    ready_first(d, n);
     for (int i = 0; i < nf && n < BT_DEV_MAX; i++) {
         bool dup = false;
 
@@ -398,7 +399,20 @@ static void pair_refresh(void)
     if (st == BT_PAIR_NONE && !bt_busy())
         st = BT_PAIR_FAIL;
     switch (st) {
-    case BT_PAIR_OK:
+    case BT_PAIR_OK: {
+        struct bt_dev d[BT_DEV_MAX];
+        int n = bt_paired(d, BT_DEV_MAX);
+        bool ready = false;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(d[i].mac, dev.mac))
+                ready = d[i].ready;
+        if (!ready) {
+            lv_arc_set_value(ring, 2);
+            text_sync(status, "Connecting...");
+            if (!bt_busy())
+                bt_run("list", NULL);
+            break;
+        }
         waiting = true;
         lv_arc_set_value(ring, 3);
         lv_obj_set_style_arc_color(ring, lv_color_hex(TH_SUCCESS), LV_PART_INDICATOR);
@@ -406,6 +420,7 @@ static void pair_refresh(void)
         lv_obj_set_style_text_color(status, lv_color_hex(TH_SUCCESS), 0);
         lv_timer_set_repeat_count(lv_timer_create(on_done, BT_DONE_MS, NULL), 1);
         break;
+    }
     case BT_PAIR_FAIL:
         waiting = true;
         lv_obj_set_style_arc_color(ring, lv_color_hex(TH_DANGER), LV_PART_INDICATOR);
@@ -460,7 +475,7 @@ static void detail_refresh(void);
 static void on_connect(lv_event_t *e)
 {
     (void)e;
-    connecting = !dev.connected;
+    connecting = !dev.ready;
     bt_run(connecting ? "connect" : "disconnect", dev.mac);
     waiting = true;
     // Show it right away, the command takes seconds
@@ -507,7 +522,7 @@ static void on_forget(lv_event_t *e)
 // The connect or disconnect from the details view just ended
 static void result_toast(void)
 {
-    if (connecting && dev.connected)
+    if (connecting && dev.ready)
         th_toast(LV_SYMBOL_OK, "Connected", TH_SUCCESS);
     else if (connecting)
         th_toast(LV_SYMBOL_CLOSE, "Couldn't connect", TH_DANGER);
@@ -525,8 +540,10 @@ static void detail_refresh(void)
     uint32_t c;
 
     for (int i = 0; i < n; i++)
-        if (!strcmp(d[i].mac, dev.mac))
+        if (!strcmp(d[i].mac, dev.mac)) {
             dev.connected = d[i].connected;
+            dev.ready = d[i].ready;
+        }
     if (!busy && waiting) {
         waiting = false;
         result_toast();
@@ -534,15 +551,15 @@ static void detail_refresh(void)
     if (waiting)
         text_sync(status, connecting ? "Connecting..." : "Disconnecting...");
     else
-        text_sync(status, dev.connected ? LV_SYMBOL_OK " Connected" : "Paired");
-    c = waiting ? TH_WARNING : dev.connected ? TH_SUCCESS : TH_TEXT_2;
+        text_sync(status, dev.ready ? LV_SYMBOL_OK " Connected" : "Paired");
+    c = waiting ? TH_WARNING : dev.ready ? TH_SUCCESS : TH_TEXT_2;
     color_sync(status, lv_color_hex(c));
-    text_sync(action_lbl, waiting ? LV_SYMBOL_REFRESH : dev.connected ? "Disconnect" : "Connect");
+    text_sync(action_lbl, waiting ? LV_SYMBOL_REFRESH : dev.ready ? "Disconnect" : "Connect");
     // Connect is the primary action, Disconnect a secondary one
-    c = dev.connected ? TH_SURFACE_HI : TH_PRIMARY;
+    c = dev.ready ? TH_SURFACE_HI : TH_PRIMARY;
     if (!lv_color_eq(lv_obj_get_style_bg_color(action_btn, 0), lv_color_hex(c))) {
         lv_obj_set_style_bg_color(action_btn, lv_color_hex(c), 0);
-        lv_obj_set_style_text_color(action_btn, lv_color_hex(dev.connected ? TH_TEXT : TH_ON_ACCENT), 0);
+        lv_obj_set_style_text_color(action_btn, lv_color_hex(dev.ready ? TH_TEXT : TH_ON_ACCENT), 0);
     }
     if (lv_obj_has_state(action_btn, LV_STATE_DISABLED) != waiting)
         lv_obj_set_state(action_btn, LV_STATE_DISABLED, waiting);

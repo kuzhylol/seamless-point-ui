@@ -30,6 +30,7 @@ bool stub_bt_v1;
 bool stub_follow;
 bool stub_bt_only;
 int stub_bt_rows;
+bool stub_bt_ready = true;
 int stub_bt_found;
 int stub_bt_battery = -1;
 int stub_bt_lists;
@@ -318,6 +319,7 @@ int bt_paired(struct bt_dev *out, int max)
         snprintf(out[i].mac, sizeof(out[i].mac), "00:00:00:00:00:0%c", (char)('0' + i % 10));
         snprintf(out[i].name, sizeof(out[i].name), "Speaker %d", i);
         out[i].connected = i == 0;
+        out[i].ready = i == 0 && stub_bt_ready;
         out[i].paired = true;
         out[i].battery = i == 0 ? 70 : -1;
     }
@@ -378,6 +380,7 @@ int bt_paired(struct bt_dev *out, int max)
     memset(&out[0], 0, sizeof(out[0]));
     snprintf(out[0].mac, sizeof(out[0].mac), "%s", "BT1");
     out[0].connected = true;
+    out[0].ready = true;
     out[0].paired = true;
     out[0].battery = stub_bt_battery;
     return 1;

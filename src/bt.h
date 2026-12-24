@@ -10,6 +10,7 @@ struct bt_dev {
     char name[64];
     int rssi;
     bool connected;
+    bool ready;
     bool paired;
     int battery;
 };

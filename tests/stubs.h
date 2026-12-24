@@ -18,6 +18,7 @@ extern bool stub_bt_v1;      // the Bluetooth device runs classic AirPlay
 extern bool stub_follow;     // airplay_set() changes what airplay_get() returns
 extern bool stub_bt_only;    // the only device is the Bluetooth one
 extern int stub_bt_rows;     // paired speakers bt_paired() returns, with the real bt_ui.c
+extern bool stub_bt_ready;   // first paired speaker has a complete audio path
 extern int stub_bt_found;    // unpaired speakers bt_found() returns
 extern int stub_bt_battery;  // battery of the connected speaker bt1, -1 unknown
 extern int stub_bt_lists;    // bt-device-ctl list runs
